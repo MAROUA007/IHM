@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Accueil · Data Mining{% endblock %}
+{% block heading %}Prétraitement et classification{% endblock %}
+{% block subtitle %}<p class="lead">Importez un dataset, nettoyez-le, entraînez KNN, Naïve Bayes, C4.5 ou CART, puis comparez les résultats.</p>{% endblock %}
+
+{% block content %}
+  {% if info %}
+  <section class="panel">
+    <h2>Dataset courant</h2>
+    <p><strong>{{ info.filename }}</strong> : {{ info.rows }} lignes, {{ info.cols }} colonnes.</p>
+  </section>
+  {% else %}
+    {% include "partials/_no_data.html" %}
+  {% endif %}
+{% endblock %}

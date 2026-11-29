@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Import · Data Mining{% endblock %}
+{% block heading %}Importer un jeu de données{% endblock %}
+{% block subtitle %}<p class="lead">Formats acceptés : CSV, Excel, ARFF.</p>{% endblock %}
+
+{% block content %}
+  <section class="panel">
+    <p class="todo">À faire: formulaire d'upload, aperçu, choix de la colonne cible.</p>
+  </section>
+{% endblock %}
+
+{% block scripts %}
+  <script src="{{ url_for('static', filename='js/import.js') }}"></script>
+{% endblock %}

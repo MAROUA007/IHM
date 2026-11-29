@@ -1,0 +1,19 @@
+{% set steps = [
+  ("import_data.index", "import_data", "Importer"),
+  ("visualisation.index", "visualisation", "Explorer"),
+  ("preprocessing.index", "preprocessing", "Prétraiter"),
+  ("classification.index", "classification", "Entraîner"),
+  ("evaluation.index", "evaluation", "Évaluer"),
+  ("prediction.index", "prediction", "Prédire"),
+] %}
+<header class="topbar">
+  <a class="logo" href="{{ url_for('main.index') }}" aria-label="Accueil">DM</a>
+  <nav class="tabs" aria-label="Étapes">
+    {% for endpoint, key, label in steps %}
+      <a href="{{ url_for(endpoint) }}" {% if active == key %}aria-current="page"{% endif %}>{{ label }}</a>
+    {% endfor %}
+  </nav>
+  <span class="status">
+    {% if dataset %}{{ dataset.filename }}{% else %}Aucun fichier{% endif %}
+  </span>
+</header>

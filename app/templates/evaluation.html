@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Évaluation · Data Mining{% endblock %}
+{% block heading %}Évaluer les modèles{% endblock %}
+
+{% block content %}
+  {% if not has_data %}
+    {% include "partials/_no_data.html" %}
+  {% else %}
+    <section class="panel">
+      <p class="todo">À faire </p>
+    </section>
+  {% endif %}
+{% endblock %}
+
+{% block scripts %}
+  <script src="{{ url_for('static', filename='js/evaluation.js') }}"></script>
+{% endblock %}
