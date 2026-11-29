@@ -1,6 +1,272 @@
-#Nettoyage global :
-#       !! avant la séparation !!      #
-#doublons
-#incohérences catégorielles
-#conversion de types
-#suppression de colonnes inutiles
+"""Nettoyage global du dataset.
+
+!! À appliquer AVANT la séparation train / test !!
+Ici on ne fait que des opérations qui n'apprennent aucune statistique
+(doublons, libellés incohérents, types, colonnes inutiles). Valeurs
+manquantes, outliers, encodage et normalisation sont dans `transform.py`.
+
+Logique pure : aucun import Flask.
+
+Convention : chaque fonction `xxx(df, ...)` ne modifie pas le DataFrame reçu
+et retourne `(df_nettoyé, info)`. `info` est un dict
+`{"step": <nom>, "params": {...}, "summary": "..."}` que la route peut passer
+à `history.add_step(state, info)` : `params` contient tout ce qu'il faut
+pour rejouer l'étape sur une nouvelle saisie (page Prédiction).
+"""
+import re
+
+import pandas as pd
+
+# Valeurs interprétées comme booléennes (comparées après strip + minuscules).
+_TRUE_TOKENS = {"1", "1.0", "yes", "y", "true", "t", "oui", "o", "vrai"}
+_FALSE_TOKENS = {"0", "0.0", "no", "n", "false", "f", "non", "faux"}
+
+_CONVERTIBLE = {"int", "float", "str", "category", "bool", "datetime"}
+
+
+def _info(step, params, summary):
+    return {"step": step, "params": params, "summary": summary}
+
+
+def _text_columns(df):
+    """Colonnes de libellés (texte / catégories) : ni numériques, ni booléennes, ni dates."""
+    return [c for c in df.columns
+            if not pd.api.types.is_numeric_dtype(df[c])
+            and not pd.api.types.is_bool_dtype(df[c])
+            and not pd.api.types.is_datetime64_any_dtype(df[c])]
+
+
+def _norm(value):
+    """strip + espaces multiples réduits ; les NaN restent NaN."""
+    if pd.isna(value):
+        return value
+    return re.sub(r"\s+", " ", str(value)).strip()
+
+
+# ---------------------------------------------------------------------------
+# 1. Doublons
+# ---------------------------------------------------------------------------
+def count_duplicates(df):
+    return int(df.duplicated().sum())
+
+
+def remove_duplicates(df, subset=None, keep="first"):
+    """Supprime les lignes dupliquées (sur `subset` si fourni, sinon toutes les colonnes)."""
+    before = len(df)
+    out = df.drop_duplicates(subset=subset, keep=keep).reset_index(drop=True)
+    removed = before - len(out)
+    return out, _info("remove_duplicates", {"subset": subset, "keep": keep},
+                      f"{removed} doublon(s) supprimé(s)")
+
+
+# ---------------------------------------------------------------------------
+# 2. Incohérences catégorielles
+# ---------------------------------------------------------------------------
+def suggest_category_mapping(df, columns=None):
+    """Détecte les libellés incohérents et propose un mapping {colonne: {ancien: nouveau}}.
+
+    Deux cas traités :
+      - espaces parasites / différences de casse ("Male", " male", "MALE") ;
+      - colonnes booléennes écrites de plusieurs façons ("yes", "no", "1", "0").
+    Rien n'est modifié : c'est à l'utilisateur de valider (voir `harmonize_categories`).
+    """
+    columns = columns if columns is not None else _text_columns(df)
+    suggestions = {}
+
+    for col in columns:
+        raw = df[col].dropna()
+        if raw.empty:
+            continue
+        values = raw.astype(str)
+        counts = values.value_counts()
+        mapping = {}
+
+        # --- cas booléen : toutes les valeurs sont des jetons vrai/faux ---
+        tokens = {v: _norm(v).lower() for v in counts.index}
+        if all(t in _TRUE_TOKENS | _FALSE_TOKENS for t in tokens.values()):
+            labels = {}
+            for is_true, group in ((True, _TRUE_TOKENS), (False, _FALSE_TOKENS)):
+                present = [v for v in counts.index if tokens[v] in group]
+                words = [v for v in present if not tokens[v].replace(".", "").isdigit()]
+                # libellé cible : le texte le plus fréquent, sinon "1" / "0"
+                labels[is_true] = (_norm(words[0]).lower() if words
+                                   else ("1" if is_true else "0"))
+            for v in counts.index:
+                target = labels[tokens[v] in _TRUE_TOKENS]
+                if v != target:
+                    mapping[v] = target
+
+        # --- cas général : variantes de casse / d'espaces ---
+        else:
+            groups = {}
+            for v in counts.index:
+                groups.setdefault(_norm(v).lower(), []).append(v)
+            for variants in groups.values():
+                canonical = _norm(variants[0])      # variante la plus fréquente
+                for v in variants:
+                    if v != canonical:
+                        mapping[v] = canonical
+
+        if mapping:
+            suggestions[col] = mapping
+    return suggestions
+
+
+def harmonize_categories(df, mapping=None, columns=None):
+    """Applique un mapping {colonne: {ancien: nouveau}} aux colonnes catégorielles.
+
+    Sans `mapping`, applique automatiquement `suggest_category_mapping`.
+    Les espaces parasites sont aussi retirés sur les colonnes concernées.
+    """
+    out = df.copy()
+    if mapping is None:
+        mapping = suggest_category_mapping(df, columns)
+
+    changed = 0
+    for col, col_map in mapping.items():
+        if col not in out.columns:
+            continue
+        as_text = out[col].map(lambda v: v if pd.isna(v) else str(v))
+        new = as_text.map(lambda v: v if pd.isna(v) else col_map.get(v, _norm(v)))
+        changed += int((new.fillna("§") != as_text.fillna("§")).sum())
+        out[col] = new
+    return out, _info("harmonize_categories", {"mapping": mapping},
+                      f"{changed} valeur(s) harmonisée(s) dans {len(mapping)} colonne(s)")
+
+
+# ---------------------------------------------------------------------------
+# 3. Conversion de types
+# ---------------------------------------------------------------------------
+def _convert_series(s, kind):
+    if kind == "int":
+        return pd.to_numeric(s, errors="raise").astype("Int64") if s.isna().any() \
+            else pd.to_numeric(s, errors="raise").astype("int64")
+    if kind == "float":
+        return pd.to_numeric(s, errors="raise").astype("float64")
+    if kind == "str":
+        return s.astype("str").where(s.notna(), None)
+    if kind == "category":
+        return s.astype("category")
+    if kind == "bool":
+        tokens = s.map(lambda v: v if pd.isna(v) else str(v).strip().lower())
+        unknown = set(tokens.dropna()) - _TRUE_TOKENS - _FALSE_TOKENS
+        if unknown:
+            raise ValueError(f"valeurs non convertibles en booléen : {sorted(unknown)}")
+        return tokens.map(lambda v: v if pd.isna(v) else v in _TRUE_TOKENS)
+    if kind == "datetime":
+        return pd.to_datetime(s, errors="raise")
+    raise ValueError(f"type inconnu : {kind}")
+
+
+def convert_types(df, types):
+    """Convertit des colonnes : `types = {"smokes": "bool", "age": "float"}`.
+
+    Types possibles : int, float, str, category, bool, datetime.
+    Lève ValueError (message clair) si une conversion est impossible,
+    sans modifier le DataFrame d'origine.
+    """
+    out = df.copy()
+    for col, kind in types.items():
+        if col not in out.columns:
+            raise ValueError(f"colonne introuvable : {col}")
+        if kind not in _CONVERTIBLE:
+            raise ValueError(f"type '{kind}' non supporté (choix : {sorted(_CONVERTIBLE)})")
+        try:
+            out[col] = _convert_series(out[col], kind)
+        except (ValueError, TypeError) as exc:
+            raise ValueError(f"conversion de '{col}' en {kind} impossible : {exc}") from exc
+    return out, _info("convert_types", {"types": types},
+                      f"{len(types)} colonne(s) convertie(s)")
+
+
+# ---------------------------------------------------------------------------
+# 4. Colonnes inutiles
+# ---------------------------------------------------------------------------
+def suggest_useless_columns(df, target=None, missing_threshold=0.6):
+    """Repère les colonnes probablement inutiles : {colonne: raison}.
+
+    - constante (une seule valeur) ou entièrement vide ;
+    - identifiant probable (entier / texte avec une valeur unique par ligne) ;
+    - plus de `missing_threshold` (60 % par défaut) de valeurs manquantes.
+    La cible n'est jamais proposée.
+    """
+    n = len(df)
+    out = {}
+    for col in df.columns:
+        if col == target:
+            continue
+        s = df[col]
+        nunique = s.nunique(dropna=True)
+        if nunique == 0:
+            out[col] = "colonne vide"
+        elif nunique == 1:
+            out[col] = "valeur constante"
+        elif s.isna().mean() > missing_threshold:
+            out[col] = f"plus de {int(missing_threshold * 100)} % de valeurs manquantes"
+        elif n > 1 and nunique == n and not pd.api.types.is_float_dtype(s):
+            out[col] = "identifiant probable (valeur unique par ligne)"
+        elif re.fullmatch(r"(?i)(id|index|unnamed: ?\d+)", str(col).strip()):
+            out[col] = "nom de colonne de type identifiant / index"
+    return out
+
+
+def drop_columns(df, columns, target=None):
+    """Supprime les colonnes demandées (refuse de supprimer la cible)."""
+    if target is not None and target in columns:
+        raise ValueError(f"impossible de supprimer la colonne cible '{target}'")
+    missing = [c for c in columns if c not in df.columns]
+    if missing:
+        raise ValueError(f"colonnes introuvables : {missing}")
+    out = df.drop(columns=list(columns))
+    return out, _info("drop_columns", {"columns": list(columns)},
+                      f"{len(columns)} colonne(s) supprimée(s)")
+
+
+# ---------------------------------------------------------------------------
+# Nettoyage automatique (bouton « Nettoyer »)
+# ---------------------------------------------------------------------------
+def clean_dataset(df, target=None, drop_dupes=True, fix_categories=True,
+                  drop_useless=True):
+    """Enchaîne doublons -> catégories -> colonnes inutiles.
+
+    Retourne (df_propre, steps) où `steps` est la liste des `info` de chaque
+    étape réellement appliquée (prête pour l'historique).
+    """
+    steps = []
+    out = df
+
+    if drop_dupes and count_duplicates(out):
+        out, info = remove_duplicates(out)
+        steps.append(info)
+
+    if fix_categories:
+        mapping = suggest_category_mapping(out)
+        if mapping:
+            out, info = harmonize_categories(out, mapping)
+            steps.append(info)
+
+    if drop_useless:
+        useless = suggest_useless_columns(out, target=target)
+        if useless:
+            out, info = drop_columns(out, list(useless), target=target)
+            info["params"]["reasons"] = useless
+            steps.append(info)
+
+    return out, steps
+
+
+def replay_step(df, step):
+    """Rejoue une étape de nettoyage (`info` de l'historique) sur de nouvelles données.
+
+    Utilisé par la page Prédiction : jamais de recalcul, on réapplique les
+    paramètres mémorisés. Les doublons ne concernent pas une saisie isolée.
+    """
+    name, params = step["step"], step["params"]
+    if name == "harmonize_categories":
+        return harmonize_categories(df, params["mapping"])[0]
+    if name == "convert_types":
+        cols = {c: k for c, k in params["types"].items() if c in df.columns}
+        return convert_types(df, cols)[0]
+    if name == "drop_columns":
+        return df.drop(columns=[c for c in params["columns"] if c in df.columns])
+    return df
