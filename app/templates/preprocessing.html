@@ -3,10 +3,16 @@
 {% block heading %}Prétraiter{% endblock %}
 
 {% block head_actions %}
+  <div class="head-buttons">
+  <button class="btn" id="btn-download" title="Le dataset tel qu'il est maintenant, en CSV">
+    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 4v12M7 11l5 5 5-5M4 20h16"/></svg>
+    Télécharger (CSV)
+  </button>
   <button class="btn primary" id="btn-reset">
     <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 12a8 8 0 1 0 2.3-5.7M4 4v4h4"/></svg>
     Tout annuler
   </button>
+  </div>
 {% endblock %}
 
 {% block subtitle %}<p class="lead">On nettoie d'abord tout le jeu, puis on le coupe en train et test. Après la coupe, tout ce qui s'apprend (moyenne, médiane, mode, bornes IQR, min, max, écart-type) est calculé sur le train seulement, puis appliqué au test.</p>{% endblock %}

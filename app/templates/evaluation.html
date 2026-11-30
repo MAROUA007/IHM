@@ -42,9 +42,16 @@
   </div>
 
   <div class="card">
-    <div class="card-head"><h3>Comparer les quatre modèles</h3><button class="btn primary" id="btn-compare">Comparer</button></div>
+    <div class="card-head"><h3>Comparer les quatre modèles</h3>
+      <div class="head-buttons"><button class="btn" id="btn-cv">Validation croisée (5 plis)</button><button class="btn primary" id="btn-compare">Comparer</button></div></div>
     <div class="table-wrap" id="compare-table"></div>
     <div class="inner chart-inner" id="compare-box" hidden><div class="chart-box tall"><canvas id="compare-chart"></canvas></div></div>
+    <div id="cv-box" hidden>
+      <div class="sep"></div>
+      <div class="card-head"><h3>Validation croisée sur le train</h3><span class="chip">5 plis stratifiés, moyenne ± écart-type</span></div>
+      <p class="muted small">Chaque modèle est réentraîné 5 fois avec les mêmes paramètres, sur 4/5 du train, et noté sur le 1/5 restant. Un petit écart-type veut dire un résultat stable, qui ne dépend pas du découpage.</p>
+      <div class="table-wrap" id="cv-table"></div>
+    </div>
   </div>
 {% endblock %}
 

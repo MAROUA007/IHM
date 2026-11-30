@@ -87,3 +87,18 @@ PAGE.init = () => {
   if (asked && state.trained[asked]) $('#eval-model').value = asked;
   renderEval();
 };
+
+$('#btn-cv').addEventListener('click', () => run(async () => {
+  const models = Object.keys(state.trained);
+  if (!models.length) throw new Error('Entraînez au moins un modèle à l\'étape 4.');
+  const { results } = await API.crossValidate(models);
+  const names = Object.keys(results);
+  const best = Math.max(...names.map((m) => results[m].accuracy_mean));
+  const pm = (mu, sd) => `${fmt(mu)} <span class="muted">± ${fmt(sd)}</span>`;
+  $('#cv-table').innerHTML = `<table class="cmp"><thead><tr><th>Modèle</th><th>Accuracy</th><th>F1</th><th>Accuracy de chaque pli</th></tr></thead>
+    <tbody>${names.map((m) => { const r = results[m]; return `<tr><td><strong>${MODEL_NAMES[m]}</strong></td>
+      <td class="${r.accuracy_mean === best && names.length > 1 ? 'best' : ''}">${pm(r.accuracy_mean, r.accuracy_std)}</td>
+      <td>${pm(r.f1_mean, r.f1_std)}</td>
+      <td class="muted">${r.accuracy_scores.map((v) => fmt(v, 2)).join(' · ')}</td></tr>`; }).join('')}</tbody></table>`;
+  $('#cv-box').hidden = false;
+}));

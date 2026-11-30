@@ -21,7 +21,10 @@
   </nav>
 
   <div class="top-right">
-    <span id="mode-badge" class="mode"></span>
+    <div class="mode-switch" id="mode-switch" role="group" aria-label="Mode">
+      <button type="button" data-mode="demo" title="Faux backend dans le navigateur : pour tester l'interface, résultats fictifs">Démo</button>
+      <button type="button" data-mode="real" title="Vrai backend Python : vrais calculs sur vos données">Réel</button>
+    </div>
     <span class="icon-btn" title="Jeu de données">
       <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6"/></svg>
     </span>

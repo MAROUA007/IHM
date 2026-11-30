@@ -19,9 +19,8 @@ function renderVizTables(o) {
   if (o.duplicates.count) renderTable($('#viz-dup-table'), o.duplicates.columns, o.duplicates.rows);
   else $('#viz-dup-table').innerHTML = '<div class="empty">Aucune ligne en double.</div>';
 
-  $('#viz-missing-table').innerHTML = `<table><thead><tr><th>Attribut</th><th>Manquantes</th><th>Part</th></tr></thead><tbody>
-    ${o.missing.map((m) => `<tr><td>${esc(m.column)}</td><td class="num">${m.count}</td>
-      <td><div class="bar-cell">${m.count ? `<div class="bar" style="width:${Math.max(4, m.percent * 2.4)}px"></div>` : ''}${m.percent} %</div></td></tr>`).join('')}
+  $('#viz-missing-table').innerHTML = `<table><thead><tr><th>Attribut</th><th>Manquantes</th></tr></thead><tbody>
+    ${o.missing.map((m) => `<tr><td>${esc(m.column)}</td><td class="num">${m.count}</td></tr>`).join('')}
     </tbody></table>`;
 }
 

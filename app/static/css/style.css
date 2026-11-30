@@ -85,6 +85,11 @@ h3 {
 .top-right { display: flex; justify-content: flex-end; align-items: center; gap: 10px; }
 .icon-btn { width: 44px; height: 44px; border-radius: 12px; background: var(--card); display: grid; place-items: center; }
 .mode { font-size: 12px; background: var(--card); padding: 8px 14px; border-radius: 12px; color: var(--muted); }
+.mode-switch { display: inline-flex; gap: 2px; background: var(--card); padding: 4px; border-radius: 12px; }
+.mode-switch button { border: 0; background: none; font: 500 12.5px "Inter", sans-serif; color: var(--muted); padding: 7px 14px; border-radius: 9px; cursor: pointer; }
+.mode-switch button:hover { color: var(--black); }
+.mode-switch button.active { background: var(--black); color: #fff; }
+.mode-switch button[data-mode="demo"].active { background: var(--sky); color: var(--black); }
 
 .segmented { display: inline-flex; gap: 2px; background: var(--card); padding: 5px; border-radius: 14px; }
 .segmented.light { background: var(--card); }
@@ -366,6 +371,7 @@ a.logo { text-decoration: none; }
   .stats { grid-template-columns: repeat(2, 1fr); }
   .fields-3, .fields-3.two { grid-template-columns: 1fr; }
   .legend, .mode { display: none; }
+  .mode-switch button { padding: 6px 10px; }
   .stat .v { font-size: 30px; }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -380,3 +386,5 @@ a.logo { text-decoration: none; }
 @media (prefers-reduced-motion: reduce) {
   ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
 }
+
+.head-buttons { display: flex; gap: 8px; flex-wrap: wrap; }

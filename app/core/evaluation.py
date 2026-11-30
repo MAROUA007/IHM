@@ -6,7 +6,8 @@ import numpy as np
 from sklearn.metrics import (
     accuracy_score, auc, confusion_matrix, f1_score, precision_score, recall_score, roc_curve,
 )
-from sklearn.model_selection import cross_val_score
+from sklearn.base import clone
+from sklearn.model_selection import StratifiedKFold, cross_val_score, cross_validate
 from sklearn.preprocessing import label_binarize
 from sklearn.tree import plot_tree
 
@@ -105,3 +106,16 @@ def depth_curve(build_model, X_train, y_train, X_test, y_test, max_depth):
         for k, v in scores.items():
             rows[k].append(round(v, 4))
     return rows
+
+
+def cross_validate_model(model, X, y, cv=5):
+    cv = max(2, min(cv, int(y.value_counts().min())))
+    folds = StratifiedKFold(n_splits=cv, shuffle=True, random_state=42)
+    scores = cross_validate(clone(model), X, y, cv=folds, scoring=["accuracy", "f1_weighted"])
+    acc, f1 = scores["test_accuracy"], scores["test_f1_weighted"]
+    return {
+        "folds": cv,
+        "accuracy_mean": float(acc.mean()), "accuracy_std": float(acc.std()),
+        "f1_mean": float(f1.mean()), "f1_std": float(f1.std()),
+        "accuracy_scores": [round(float(s), 4) for s in acc],
+    }

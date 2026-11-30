@@ -1,4 +1,8 @@
-from flask import Blueprint, jsonify, render_template, request
+import io
+import os
+
+import pandas as pd
+from flask import Blueprint, jsonify, render_template, request, send_file
 
 from app.core import exploration as ex
 from app.core.preprocessing import cleaning as cl
@@ -23,6 +27,23 @@ def categories():
         return ok(**ex.category_counts(get_state()["df"], request.args.get("column")))
     except ValueError as e:
         return error(str(e))
+
+
+@bp.route("/download")
+@require_data
+def download():
+    state = get_state()
+    if state["X_train"] is None:
+        data = state["df"]
+    else:
+        target = state["target"]
+        parts = [X.assign(**{target: y, "ensemble": name})
+                 for X, y, name in ((state["X_train"], state["y_train"], "train"),
+                                    (state["X_test"], state["y_test"], "test"))]
+        data = pd.concat(parts)
+    name = os.path.splitext(state["filename"] or "dataset")[0] + "_pretraite.csv"
+    buf = io.BytesIO(data.to_csv(index=False).encode("utf-8-sig"))
+    return send_file(buf, mimetype="text/csv", as_attachment=True, download_name=name)
 
 
 @bp.route("/<step>", methods=["POST"])

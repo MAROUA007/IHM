@@ -236,7 +236,19 @@ function applyDataGate() {
 }
 
 const cachedOverview = state.loaded ? readOverviewCache() : null;
-$('#mode-badge').textContent = API_CONFIG.MOCK ? 'données de démonstration' : 'connecté au serveur';
+const currentMode = API_CONFIG.MOCK ? 'demo' : 'real';
+$$('#mode-switch button').forEach((b) => {
+  b.classList.toggle('active', b.dataset.mode === currentMode);
+  b.setAttribute('aria-pressed', b.dataset.mode === currentMode);
+  b.addEventListener('click', () => {
+    if (b.dataset.mode === currentMode) return;
+    if (state.loaded && !confirm('Changer de mode retire le dataset chargé : il faudra le réimporter. Continuer ?')) return;
+    try { localStorage.setItem('dm-mode', b.dataset.mode); } catch { }
+    try { sessionStorage.removeItem('dm-mock-server'); } catch { }
+    resetState();
+    location.href = '/import/';
+  });
+});
 applyDataGate();
 renderSplitCard();
 updateStatus();

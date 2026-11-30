@@ -2,6 +2,10 @@ const API_CONFIG = {
   MOCK: true,
   BASE_URL: ''
 };
+try {
+  const saved = localStorage.getItem('dm-mode');
+  if (saved) API_CONFIG.MOCK = saved === 'demo';
+} catch { }
 
 async function request(method, path, body = null, isForm = false) {
   if (API_CONFIG.MOCK) return MockServer.handle(method, path, body);
@@ -34,6 +38,21 @@ const API = {
   train:       (model, params) => request('POST', '/classification/train', { model, params }),
   schema:      ()              => request('GET',  '/prediction/schema'),
   predict:     (model, values) => request('POST', '/prediction/predict', { model, values }),
+  crossValidate: (models)      => request('POST', '/evaluation/cross-validate', { models }),
+  async downloadCsv() {
+    if (API_CONFIG.MOCK) {
+      const r = await MockServer.handle('GET', '/preprocessing/download');
+      return { blob: new Blob(['\ufeff' + r.csv], { type: 'text/csv' }), filename: r.filename };
+    }
+    const res = await fetch(API_CONFIG.BASE_URL + '/preprocessing/download');
+    if (!res.ok) {
+      const e = await res.json().catch(() => ({}));
+      throw new Error(e.error || `Erreur ${res.status}`);
+    }
+    const cd = res.headers.get('Content-Disposition') || '';
+    const star = cd.match(/filename\*=UTF-8''([^;]+)/i), plain = cd.match(/filename="?([^";]+)"?/i);
+    return { blob: await res.blob(), filename: star ? decodeURIComponent(star[1]) : (plain ? plain[1] : 'dataset.csv') };
+  },
 };
 
 
@@ -504,6 +523,27 @@ const MockServer = (() => {
           ? { name: c, type: 'numeric', min: Math.min(...nonNull(c)), max: Math.max(...nonNull(c)), mean: round(mean(nonNull(c))) }
           : { name: c, type: 'categorical', options: counts(c).map((x) => x.value) }),
       };
+    },
+
+    'POST /evaluation/cross-validate': (b) => {
+      if (!split) throw new Error("Effectuez d'abord la séparation train / test.");
+      const base = { knn: 0.80, nb: 0.70, c45: 0.88, cart: 0.93 };
+      const results = {};
+      (b.models || []).forEach((m) => {
+        const scores = Array.from({ length: 5 }, () => round(base[m] + (rand() - 0.5) * 0.08, 4));
+        const mu = mean(scores), sd = Math.sqrt(mean(scores.map((v) => (v - mu) ** 2)));
+        results[m] = { folds: 5, accuracy_mean: mu, accuracy_std: sd, f1_mean: mu - 0.01, f1_std: sd, accuracy_scores: scores };
+      });
+      if (!Object.keys(results).length) throw new Error("Entraînez au moins un modèle à l'étape Entraîner.");
+      return { results };
+    },
+
+    'GET /preprocessing/download': () => {
+      needData();
+      const c = cols();
+      const cell = (v) => (isNull(v) ? '' : /[",\n;]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
+      const csv = [c.map(cell).join(','), ...data.map((r) => c.map((k) => cell(r[k])).join(','))].join('\n');
+      return { csv, filename: 'dataset_pretraite.csv' };
     },
 
     'POST /prediction/predict': () => {
