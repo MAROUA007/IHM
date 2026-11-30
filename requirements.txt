@@ -6,4 +6,5 @@ scipy
 liac-arff
 openpyxl
 matplotlib
+seaborn
 plotly

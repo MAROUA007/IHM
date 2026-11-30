@@ -1,15 +1,25 @@
 {% extends "base.html" %}
 {% block title %}Prédiction · Data Mining{% endblock %}
 {% block heading %}Prédire{% endblock %}
+{% block subtitle %}<p class="lead">Saisissez une nouvelle observation. Elle passe par le même prétraitement que le train avant d'arriver au modèle.</p>{% endblock %}
 
 {% block content %}
-  {% if not has_data %}
-    {% include "partials/_no_data.html" %}
-  {% else %}
-    <section class="panel">
-      <p class="todo">À faire </p>
-    </section>
-  {% endif %}
+  <div class="grid-predict">
+    <div class="card">
+      <div class="controls">
+        <label>Modèle <select id="pred-model"></select></label>
+        <button class="btn" id="btn-load-form">Préparer le formulaire</button>
+      </div>
+      <form id="pred-form" class="fields-3" onsubmit="return false"></form>
+      <div id="pred-actions" hidden><button class="btn primary" id="btn-predict">Prédire la classe</button></div>
+    </div>
+
+    <div class="card verdict" id="pred-result" hidden>
+      <div class="card-head"><h3>Classe prédite</h3></div>
+      <div class="pred-class" id="pred-class"></div>
+      <div id="pred-probas"></div>
+    </div>
+  </div>
 {% endblock %}
 
 {% block scripts %}

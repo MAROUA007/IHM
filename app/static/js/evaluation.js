@@ -1,2 +1,89 @@
+function renderEval() {
+  const model = $('#eval-model').value, r = state.trained[model];
+  $('#eval-empty').hidden = !!r;
+  $('#eval-content').hidden = !r;
+  if (!r) return;
+  const m = r.metrics;
+  $('#metric-bars').innerHTML = METRICS.map(([k, l]) => {
+    const v = m[k];
+    return `<div class="mrow"><span class="mname">${l}</span><span class="ticks">${ticks(40, v != null ? Math.round(v * 40) : 0)}</span>
+      <span class="mval">${v != null ? fmt(v) : '—'}</span></div>`;
+  }).join('');
 
-// JavaScript de la page evaluation (utiliser postJSON / postForm de main.js)
+  const { labels, matrix } = r.confusion_matrix;
+  const total = matrix.flat().reduce((a, v) => a + v, 0);
+  const correct = labels.reduce((a, _, i) => a + matrix[i][i], 0);
+  $('#dot-grid').innerHTML = Array.from({ length: total }, (_, i) =>
+    i < correct ? `<i class="ok${i % 3 === 1 ? ' h' : ''}"></i>` : '<i class="ko"></i>').join('');
+  $('#dot-count').textContent = `${correct}/${total}`;
+
+  $('#cm-table').innerHTML = `<table class="cm"><thead><tr><th class="corner">réel / prédit</th>${labels.map((l) => `<th>${esc(l)}</th>`).join('')}</tr></thead>
+    <tbody>${matrix.map((row, i) => `<tr><th>${esc(labels[i])}</th>${row.map((v, j) =>
+      `<td class="${i === j ? 'diag' : (v ? 'err' : 'zero')}">${v}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+
+  showImage($('#roc-plot'), r.roc_image, 'Courbe ROC');
+  $('#tree-box').hidden = !r.tree_image;
+  if (r.tree_image) showImage($('#tree-plot'), r.tree_image, 'Arbre de décision');
+  renderDepthCurve(r.depth_curve);
+}
+
+function renderDepthCurve(d) {
+  $('#depth-box').hidden = !d;
+  if (!d) return;
+  const best = d.depth[d.f1.indexOf(Math.max(...d.f1))];
+  $('#depth-best').textContent = `meilleur F1 à la profondeur ${best}`;
+  const line = (label, data, color, dash) => ({ label, data, borderColor: color, backgroundColor: color,
+    borderWidth: 2.5, pointRadius: 2.5, tension: .3, borderDash: dash || [] });
+  drawChart('depth-chart', {
+    type: 'line',
+    data: { labels: d.depth, datasets: [
+      line('Accuracy', d.accuracy, COLORS.ink), line('Précision', d.precision, COLORS.num),
+      line('Rappel', d.recall, COLORS.cat), line('F1', d.f1, COLORS.num, [6, 4]),
+    ] },
+    options: { maintainAspectRatio: false,
+      plugins: { legend: { position: 'top', align: 'end', labels: { boxWidth: 22, boxHeight: 3 } } },
+      scales: { x: { title: { display: true, text: "profondeur de l'arbre" }, grid: { display: false }, border: { display: false } },
+                y: { grid: { color: COLORS.rule }, border: { display: false } } } },
+  });
+}
+$('#eval-model').addEventListener('change', renderEval);
+
+function hatchPattern() {
+  const c = document.createElement('canvas'); c.width = c.height = 10;
+  const g = c.getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0, 0, 10, 10);
+  g.strokeStyle = '#0d2147'; g.lineWidth = 3.5;
+  g.beginPath(); g.moveTo(-2, 12); g.lineTo(12, -2); g.moveTo(-7, 7); g.lineTo(7, -7); g.moveTo(3, 17); g.lineTo(17, 3); g.stroke();
+  return g.createPattern(c, 'repeat');
+}
+
+$('#btn-compare').addEventListener('click', () => {
+  const models = Object.keys(state.trained);
+  if (!models.length) { toast('Entraînez au moins un modèle à l\'étape 4.', 'warn'); return; }
+  const best = {};
+  METRICS.forEach(([k]) => (best[k] = Math.max(...models.map((m) => state.trained[m].metrics[k] ?? -1))));
+  $('#compare-table').innerHTML = `<table class="cmp"><thead><tr><th>Modèle</th>${METRICS.map(([, l]) => `<th>${l}</th>`).join('')}</tr></thead>
+    <tbody>${models.map((m) => `<tr><td><strong>${MODEL_NAMES[m]}</strong></td>${METRICS.map(([k]) => {
+      const v = state.trained[m].metrics[k];
+      return `<td class="${v === best[k] && models.length > 1 ? 'best' : ''}">${v != null ? fmt(v) : '—'}</td>`;
+    }).join('')}</tr>`).join('')}</tbody></table>`;
+
+  $('#compare-box').hidden = false;
+  const palette = { knn: COLORS.num, nb: COLORS.cat, c45: COLORS.ink, cart: hatchPattern() };
+  drawChart('compare-chart', {
+    type: 'bar',
+    data: { labels: METRICS.map(([, l]) => l),
+      datasets: models.map((m) => ({ label: MODEL_NAMES[m], data: METRICS.map(([k]) => state.trained[m].metrics[k]),
+        backgroundColor: palette[m], borderRadius: 10, borderSkipped: false, barPercentage: .9, categoryPercentage: .8 })) },
+    options: { maintainAspectRatio: false,
+      plugins: { legend: { position: 'top', align: 'end', labels: { boxWidth: 22, boxHeight: 10, useBorderRadius: true, borderRadius: 5 } } },
+      scales: { y: { min: 0, max: 1, grid: { color: COLORS.rule }, border: { display: false } }, x: { grid: { display: false }, border: { display: false } } } },
+  });
+});
+
+PAGE.init = () => {
+  fillModelSelect($('#eval-model'));
+  const asked = new URLSearchParams(location.search).get('model');
+  if (asked && state.trained[asked]) $('#eval-model').value = asked;
+  renderEval();
+};

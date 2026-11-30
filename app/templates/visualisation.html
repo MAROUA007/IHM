@@ -2,14 +2,87 @@
 {% block title %}Visualisation · Data Mining{% endblock %}
 {% block heading %}Explorer les données{% endblock %}
 
+{% block head_actions %}
+  <div class="segmented light" id="viz-tabs" role="tablist">
+    <button class="subtab active" data-viz="head">Aperçu</button>
+    <button class="subtab" data-viz="types">Types</button>
+    <button class="subtab" data-viz="stats">Statistiques</button>
+    <button class="subtab" data-viz="duplicates">Doublons</button>
+    <button class="subtab" data-viz="missing">Manquants</button>
+    <button class="subtab" data-viz="hist">Histogramme</button>
+    <button class="subtab" data-viz="catdist">Catégories</button>
+    <button class="subtab" data-viz="corr">Corrélation</button>
+    <button class="subtab" data-viz="box">Boxplot</button>
+  </div>
+{% endblock %}
+
 {% block content %}
-  {% if not has_data %}
-    {% include "partials/_no_data.html" %}
-  {% else %}
-    <section class="panel">
-      <p class="todo">À faire</p>
-    </section>
-  {% endif %}
+  <div class="card viz-panel" id="viz-head">
+    <div class="card-head"><h3>Les cinq premières lignes</h3><span class="chip" id="viz-shape"></span></div>
+    <div class="table-wrap" id="viz-head-table"></div>
+  </div>
+
+  <div class="card viz-panel" id="viz-types" hidden>
+    <div class="card-head"><h3>Type de chaque attribut</h3></div>
+    <div class="table-wrap" id="viz-types-table"></div>
+  </div>
+
+  <div class="card viz-panel" id="viz-stats" hidden>
+    <div class="card-head"><h3>Les 5 valeurs de chaque attribut numérique</h3><span class="chip">min, Q1, médiane, Q3, max</span></div>
+    <div class="table-wrap" id="viz-stats-table"></div>
+  </div>
+
+  <div class="card viz-panel" id="viz-duplicates" hidden>
+    <div class="card-head"><h3>Lignes en double</h3><span class="chip" id="viz-dup-count"></span></div>
+    <div class="table-wrap" id="viz-dup-table"></div>
+  </div>
+
+  <div class="card viz-panel" id="viz-missing" hidden>
+    <div class="card-head"><h3>Valeurs manquantes par attribut</h3></div>
+    <div class="table-wrap" id="viz-missing-table"></div>
+  </div>
+
+  <div class="card viz-panel" id="viz-hist" hidden>
+    <div class="card-head"><h3>Histogramme</h3></div>
+    <div class="controls">
+      <label>Attribut numérique <select id="hist-col"></select></label>
+      <label>Nombre d'intervalles <input type="number" id="hist-bins" value="10" min="2" max="100"></label>
+      <button class="btn primary" id="btn-hist">Tracer</button>
+    </div>
+    <div class="plot" id="hist-plot"></div>
+  </div>
+
+  <div class="card viz-panel" id="viz-catdist" hidden>
+    <div class="card-head"><h3>Distribution d'un attribut catégoriel</h3></div>
+    <div class="controls">
+      <label>Attribut catégoriel <select id="cat-col"></select></label>
+      <button class="btn primary" id="btn-cat">Tracer</button>
+    </div>
+    <div class="plot" id="cat-plot"></div>
+  </div>
+
+  <div class="card viz-panel" id="viz-corr" hidden>
+    <div class="card-head"><h3>Matrice de corrélation</h3></div>
+    <div class="controls">
+      <label>Méthode
+        <select id="corr-method"><option value="pearson">Pearson</option><option value="spearman">Spearman</option></select>
+      </label>
+      <label>Afficher
+        <select id="corr-mode"><option value="number">en chiffres</option><option value="percent">en pourcentage</option></select>
+      </label>
+      <button class="btn primary" id="btn-corr">Calculer</button>
+    </div>
+    <div class="table-wrap" id="corr-table"></div>
+  </div>
+
+  <div class="card viz-panel" id="viz-box" hidden>
+    <div class="card-head"><h3>Boxplot</h3></div>
+    <div class="controls">
+      <label>Attribut numérique <select id="box-col"></select></label>
+      <button class="btn primary" id="btn-box">Tracer</button>
+    </div>
+    <div class="plot" id="box-plot"></div>
+  </div>
 {% endblock %}
 
 {% block scripts %}

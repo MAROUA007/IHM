@@ -4,12 +4,15 @@
 {% block subtitle %}<p class="lead">Importez un dataset, nettoyez-le, entraînez KNN, Naïve Bayes, C4.5 ou CART, puis comparez les résultats.</p>{% endblock %}
 
 {% block content %}
-  {% if info %}
-  <section class="panel">
-    <h2>Dataset courant</h2>
-    <p><strong>{{ info.filename }}</strong> : {{ info.rows }} lignes, {{ info.cols }} colonnes.</p>
+  <section class="card">
+    <ol class="home-steps">
+      <li><b>1. Importer</b><span>CSV, Excel ou ARFF, puis choisir la colonne cible.</span></li>
+      <li><b>2. Explorer</b><span>Types, doublons, manquants, distributions, corrélations.</span></li>
+      <li><b>3. Prétraiter</b><span>Nettoyer, couper en train / test, imputer, encoder, normaliser.</span></li>
+      <li><b>4. Entraîner</b><span>KNN, Naïve Bayes, C4.5 et CART.</span></li>
+      <li><b>5. Évaluer</b><span>Métriques, matrice de confusion, ROC, comparaison.</span></li>
+      <li><b>6. Prédire</b><span>Classer une nouvelle observation.</span></li>
+    </ol>
+    <a class="btn primary" href="{{ url_for('import_data.index') }}">Commencer par importer un fichier</a>
   </section>
-  {% else %}
-    {% include "partials/_no_data.html" %}
-  {% endif %}
 {% endblock %}

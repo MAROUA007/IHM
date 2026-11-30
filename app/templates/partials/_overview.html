@@ -1,0 +1,35 @@
+<section class="overview">
+  <div class="card ov-main">
+    <div class="stats" id="fp-stats">
+      <div class="stat"><span class="v">—</span><span class="l">Lignes</span></div>
+      <div class="stat"><span class="v">—</span><span class="l">Colonnes</span></div>
+      <div class="stat"><span class="v">—</span><span class="l">Doublons</span></div>
+      <div class="stat"><span class="v">—</span><span class="l">Valeurs manquantes</span></div>
+    </div>
+    <div class="inner">
+      <div class="inner-head">
+        <h3 id="fp-title">Colonnes du jeu</h3>
+        <ul class="legend">
+          <li><i class="sw num"></i>Numérique</li>
+          <li><i class="sw cat"></i>Catégoriel</li>
+          <li><i class="sw miss"></i>Manquant</li>
+          <li><i class="sw tgt"></i>Cible</li>
+        </ul>
+      </div>
+      <div class="fp-bars" id="fp-bars">
+        <p class="fp-empty" id="fp-empty">Importez un fichier : chaque colonne apparaîtra ici et changera à chaque traitement.</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="card ov-side">
+    <div class="card-head"><h3>Train et test</h3></div>
+    <div id="fp-split" class="split-box">
+      <p class="big" id="fp-split-val">—</p>
+      <p class="muted" id="fp-split-sub">Le jeu n'est pas encore coupé.</p>
+      <div class="ticks" id="fp-split-ticks"></div>
+    </div>
+    <div class="card-head" style="margin-top:22px"><h3>Fichier</h3></div>
+    <p class="file-name" id="fp-summary">Aucun fichier importé</p>
+  </div>
+</section>

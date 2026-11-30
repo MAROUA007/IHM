@@ -1,15 +1,51 @@
 {% extends "base.html" %}
 {% block title %}Évaluation · Data Mining{% endblock %}
-{% block heading %}Évaluer les modèles{% endblock %}
+{% block heading %}Évaluer{% endblock %}
+
+{% block head_actions %}
+  <label class="inline">Modèle <select id="eval-model"></select></label>
+{% endblock %}
 
 {% block content %}
-  {% if not has_data %}
-    {% include "partials/_no_data.html" %}
-  {% else %}
-    <section class="panel">
-      <p class="todo">À faire </p>
-    </section>
-  {% endif %}
+  <div id="eval-empty" class="card empty">Entraînez un modèle à l'étape Entraîner pour voir ses résultats ici.</div>
+
+  <div id="eval-content" hidden>
+    <div class="grid-eval">
+      <div class="card">
+        <div class="card-head"><h3>Métriques sur le test</h3></div>
+        <div class="metric-bars" id="metric-bars"></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h3>Prédictions sur le test</h3></div>
+        <div class="dots" id="dot-grid"></div>
+        <div class="dots-foot"><span class="muted small">Prédictions justes</span><span id="dot-count"></span></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h3>Matrice de confusion</h3></div>
+        <p class="muted small">En ligne la classe réelle, en colonne la classe prédite.</p>
+        <div class="table-wrap" id="cm-table"></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h3>Courbe ROC</h3></div>
+        <div class="plot" id="roc-plot"></div>
+      </div>
+    </div>
+    <div class="card" id="tree-box" hidden>
+      <div class="card-head"><h3>L'arbre appris</h3></div>
+      <div class="plot tree" id="tree-plot"></div>
+    </div>
+    <div class="card" id="depth-box" hidden>
+      <div class="card-head"><h3>Métriques selon la profondeur de l'arbre</h3><span class="chip" id="depth-best"></span></div>
+      <p class="muted small">Un arbre trop profond apprend le train par cœur : on cherche la profondeur où les scores plafonnent.</p>
+      <div class="chart-box tall"><canvas id="depth-chart"></canvas></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head"><h3>Comparer les quatre modèles</h3><button class="btn primary" id="btn-compare">Comparer</button></div>
+    <div class="table-wrap" id="compare-table"></div>
+    <div class="inner chart-inner" id="compare-box" hidden><div class="chart-box tall"><canvas id="compare-chart"></canvas></div></div>
+  </div>
 {% endblock %}
 
 {% block scripts %}

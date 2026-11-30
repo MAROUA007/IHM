@@ -1,15 +1,72 @@
 {% extends "base.html" %}
 {% block title %}Classification · Data Mining{% endblock %}
-{% block heading %}Entraîner un modèle{% endblock %}
+{% block heading %}Entraîner les modèles{% endblock %}
+{% block subtitle %}<p class="lead">Chaque modèle apprend sur le train et il est noté sur le test.</p>{% endblock %}
 
 {% block content %}
-  {% if not has_data %}
-    {% include "partials/_no_data.html" %}
-  {% else %}
-    <section class="panel">
-      <p class="todo">À faire</p>
-    </section>
-  {% endif %}
+  <div class="grid-models">
+    <article class="card model">
+      <div class="card-head"><h3>KNN</h3><span class="chip">k plus proches voisins · distance euclidienne</span></div>
+      <div class="fields-3 two">
+        <label>k <input type="number" id="knn-k" value="5" min="1"></label>
+        <label>Vote
+          <select id="knn-weights"><option value="uniform">égal</option><option value="distance">pondéré par la distance</option></select>
+        </label>
+      </div>
+      <button class="btn primary" data-train="knn">Entraîner KNN</button>
+      <div class="model-result" id="res-knn"></div>
+
+      <details class="kcurve">
+        <summary>Choisir k avec la courbe de précision</summary>
+        <div class="fields-3">
+          <label>k minimum <input type="number" id="knn-kmin" value="1" min="1"></label>
+          <label>k maximum <input type="number" id="knn-kmax" value="25" min="2"></label>
+          <label class="check"><input type="checkbox" id="knn-odd" checked> k impairs seulement</label>
+        </div>
+        <button class="btn" id="btn-kcurve">Tracer la courbe</button>
+        <div class="chart-box"><canvas id="kcurve-chart"></canvas></div>
+        <div id="kcurve-best"></div>
+      </details>
+    </article>
+
+    <article class="card model">
+      <div class="card-head"><h3>Naïve Bayes</h3><span class="chip">probabiliste</span></div>
+      <div class="fields-3">
+        <label>Variante
+          <select id="nb-type"><option value="gaussian">gaussienne</option><option value="categorical">catégorielle</option></select>
+        </label>
+        <label>Lissage <input type="number" id="nb-smoothing" value="1e-9" step="any"></label>
+      </div>
+      <button class="btn primary" data-train="nb">Entraîner Naïve Bayes</button>
+      <div class="model-result" id="res-nb"></div>
+    </article>
+
+    <article class="card model">
+      <div class="card-head"><h3>Arbre C4.5</h3><span class="chip">gain ratio</span></div>
+      <div class="fields-3">
+        <label>Profondeur max (0 = sans limite) <input type="number" id="c45-depth" value="0" min="0"></label>
+        <label>Échantillons min. pour diviser <input type="number" id="c45-min-split" value="2" min="2"></label>
+        <label>Gain ratio minimal <input type="number" id="c45-min-gain" value="0.01" step="0.01" min="0"></label>
+        <label class="check"><input type="checkbox" id="c45-prune" checked> Élaguer l'arbre</label>
+      </div>
+      <button class="btn primary" data-train="c45">Entraîner C4.5</button>
+      <div class="model-result" id="res-c45"></div>
+    </article>
+
+    <article class="card model">
+      <div class="card-head"><h3>Arbre CART</h3><span class="chip">indice de Gini</span></div>
+      <div class="fields-3">
+        <label>Critère
+          <select id="cart-criterion"><option value="gini">Gini</option><option value="entropy">entropie</option></select>
+        </label>
+        <label>Profondeur max (0 = sans limite) <input type="number" id="cart-depth" value="0" min="0"></label>
+        <label>Échantillons min. pour diviser <input type="number" id="cart-min-split" value="2" min="2"></label>
+        <label>Échantillons min. par feuille <input type="number" id="cart-min-leaf" value="1" min="1"></label>
+      </div>
+      <button class="btn primary" data-train="cart">Entraîner CART</button>
+      <div class="model-result" id="res-cart"></div>
+    </article>
+  </div>
 {% endblock %}
 
 {% block scripts %}

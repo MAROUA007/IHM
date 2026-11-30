@@ -5,17 +5,33 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Data Mining{% endblock %}</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+  <script src="{{ url_for('static', filename='vendor/chart.umd.js') }}"></script>
 </head>
-<body>
+<body data-page="{{ active }}">
+<div class="shell">
+
   {% include "partials/_topbar.html" %}
-  <main class="page">
-    <header class="page-head">
+
+  {% include "partials/_overview.html" %}
+
+  <main class="content">
+    <div class="page-head">
       <h1>{% block heading %}{% endblock %}</h1>
-      {% block subtitle %}{% endblock %}
-    </header>
-    {% block content %}{% endblock %}
+      {% block head_actions %}{% endblock %}
+    </div>
+    {% block subtitle %}{% endblock %}
+
+    {% if needs_data %}{% include "partials/_no_data.html" %}{% endif %}
+    <div id="page-body">
+      {% block content %}{% endblock %}
+    </div>
   </main>
-  <script src="{{ url_for('static', filename='js/main.js') }}"></script>
-  {% block scripts %}{% endblock %}
+</div>
+
+<div id="toasts" aria-live="polite"></div>
+
+<script src="{{ url_for('static', filename='js/api.js') }}"></script>
+<script src="{{ url_for('static', filename='js/main.js') }}"></script>
+{% block scripts %}{% endblock %}
 </body>
 </html>

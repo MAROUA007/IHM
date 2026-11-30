@@ -1,15 +1,141 @@
 {% extends "base.html" %}
 {% block title %}Prétraitement · Data Mining{% endblock %}
-{% block heading %}Prétraiter les données{% endblock %}
+{% block heading %}Prétraiter{% endblock %}
+
+{% block head_actions %}
+  <button class="btn primary" id="btn-reset">
+    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 12a8 8 0 1 0 2.3-5.7M4 4v4h4"/></svg>
+    Tout annuler
+  </button>
+{% endblock %}
+
+{% block subtitle %}<p class="lead">On nettoie d'abord tout le jeu, puis on le coupe en train et test. Après la coupe, tout ce qui s'apprend (moyenne, médiane, mode, bornes IQR, min, max, écart-type) est calculé sur le train seulement, puis appliqué au test.</p>{% endblock %}
 
 {% block content %}
-  {% if not has_data %}
-    {% include "partials/_no_data.html" %}
-  {% else %}
-    <section class="panel">
-      <p class="todo">À faire </p>
-    </section>
-  {% endif %}
+  <div class="grid-prep">
+    <div class="steps">
+
+      <div class="card step">
+        <div class="step-head"><span class="step-num">1</span><h3>Optimiser les types</h3></div>
+        <p class="muted small">Réduit la mémoire : entiers et réels plus compacts, texte converti en catégories.</p>
+        <button class="btn primary" id="btn-types">Optimiser les types</button>
+        <div id="types-result"></div>
+      </div>
+
+      <div class="card step">
+        <div class="step-head"><span class="step-num">2</span><h3>Retirer les attributs inutiles</h3></div>
+        <div class="fields-3">
+          <label>Quasi vide au-delà de (% manquants)<input type="number" id="th-empty" value="50" min="0" max="100"></label>
+          <label>Quasi constant au-delà de (% même valeur)<input type="number" id="th-const" value="95" min="0" max="100"></label>
+          <label>Trop corrélé si |r| dépasse<input type="number" id="th-corr" value="0.9" min="0" max="1" step="0.05"></label>
+        </div>
+        <button class="btn" id="btn-analyze">Repérer les attributs suspects</button>
+        <div id="suggest-list"></div>
+        <label class="block">Retirer aussi, à la main (attributs sans rapport avec le problème)
+          <select id="drop-manual" multiple size="4"></select>
+        </label>
+        <button class="btn danger" id="btn-drop">Retirer les attributs cochés</button>
+      </div>
+
+      <div class="card step">
+        <div class="step-head"><span class="step-num">3</span><h3>Supprimer les doublons</h3></div>
+        <p class="muted small">À garder s'ils ont un sens, par exemple deux clients au profil identique.</p>
+        <div class="controls">
+          <label>Garder
+            <select id="dup-keep"><option value="first">la première occurrence</option><option value="last">la dernière occurrence</option></select>
+          </label>
+          <button class="btn primary" id="btn-dups">Supprimer les doublons</button>
+        </div>
+      </div>
+
+      <div class="card step">
+        <div class="step-head"><span class="step-num">4</span><h3>Corriger les fautes de frappe</h3></div>
+        <p class="muted small">Réécrivez une modalité pour la fusionner avec une autre, par exemple « Algr » en « Alger ».</p>
+        <div class="controls">
+          <label>Attribut catégoriel <select id="std-col"></select></label>
+          <button class="btn" id="btn-std-load">Afficher les modalités</button>
+        </div>
+        <div class="table-wrap" id="std-table"></div>
+        <div id="std-actions" hidden><button class="btn primary" id="btn-std-apply">Appliquer les corrections</button></div>
+      </div>
+
+      <div class="card step step-cut">
+        <div class="step-head"><span class="step-num">5</span><h3>Couper en train et test</h3></div>
+        <div class="split-ctl">
+          <div class="split-labels"><span id="split-ratio-val">Train 80 %</span><span id="split-test-val">Test 20 %</span></div>
+          <div class="ticks big" id="split-preview"></div>
+          <input type="range" id="split-ratio" min="70" max="80" value="80" aria-label="Part du train">
+        </div>
+        <div class="controls">
+          <label>Graine aléatoire <input type="number" id="split-seed" value="42"></label>
+          <label class="check"><input type="checkbox" id="split-stratify" checked> Garder les proportions des classes</label>
+          <button class="btn primary" id="btn-split">Couper le jeu</button>
+        </div>
+      </div>
+
+      <div class="card step needs-split">
+        <div class="step-head"><span class="step-num">6</span><h3>Compléter les valeurs manquantes</h3></div>
+        <div class="fields-3">
+          <label>Attributs numériques
+            <select id="miss-num">
+              <option value="median">médiane (s'il y a des outliers)</option>
+              <option value="mean">moyenne</option>
+              <option value="drop">supprimer les lignes</option>
+            </select>
+          </label>
+          <label>Attributs catégoriels
+            <select id="miss-cat"><option value="mode">mode</option><option value="drop">supprimer les lignes</option></select>
+          </label>
+        </div>
+        <button class="btn primary" id="btn-missing">Compléter</button>
+      </div>
+
+      <div class="card step needs-split">
+        <div class="step-head"><span class="step-num">7</span><h3>Traiter les outliers</h3></div>
+        <p class="muted small">Une valeur réelle reste. Une erreur est ramenée aux bornes Q1 − k·IQR et Q3 + k·IQR. Supprimer la ligne coûte des données sur un petit jeu.</p>
+        <div class="fields-3">
+          <label>Action
+            <select id="out-method">
+              <option value="clip">ramener aux bornes</option>
+              <option value="drop">supprimer les lignes</option>
+              <option value="none">ne rien faire</option>
+            </select>
+          </label>
+          <label>Coefficient k <input type="number" id="out-factor" value="1.5" step="0.1" min="0.5"></label>
+          <label>Attributs (aucun = tous)
+            <select id="out-cols" multiple size="4"></select>
+          </label>
+        </div>
+        <button class="btn primary" id="btn-outliers">Traiter les outliers</button>
+      </div>
+
+      <div class="card step needs-split">
+        <div class="step-head"><span class="step-num">8</span><h3>Encoder les catégories</h3></div>
+        <p class="muted small">Label si les catégories ont un ordre, One-Hot sinon.</p>
+        <div class="table-wrap" id="enc-table"></div>
+        <button class="btn primary" id="btn-encode">Encoder</button>
+      </div>
+
+      <div class="card step needs-split">
+        <div class="step-head"><span class="step-num">9</span><h3>Normaliser</h3></div>
+        <p class="muted small">Sur les attributs numériques non encodés, sans la cible.</p>
+        <div class="controls">
+          <label>Méthode
+            <select id="norm-method">
+              <option value="zscore">Z-score, tolère les outliers modérés</option>
+              <option value="minmax">Min-Max, sensible aux outliers</option>
+            </select>
+          </label>
+          <button class="btn primary" id="btn-norm">Normaliser</button>
+        </div>
+      </div>
+    </div>
+
+    <aside class="card journal">
+      <div class="card-head"><h3>Journal</h3><span class="chip" id="log-count">0</span></div>
+      <ol id="pipeline-log" class="log"></ol>
+    </aside>
+  </div>
 {% endblock %}
 
 {% block scripts %}
