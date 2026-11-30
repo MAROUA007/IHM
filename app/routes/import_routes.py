@@ -1,6 +1,6 @@
 from flask import Blueprint, render_template, request
 
-from app.core.loader import LoaderError, load_file
+from app.core.loader import load_dataset
 from app.session_store import get_state, has_data, reset_state
 from app.utils import df_info, error, ok, require_data
 
@@ -20,15 +20,15 @@ def upload():
     if f is None or not f.filename:
         return error("Aucun fichier reçu.")
     try:
-        df = load_file(
+        sep = request.form.get("sep", "auto")
+        df = load_dataset(
             f.stream, f.filename,
-            sep=request.form.get("sep", "auto"),
-            decimal=request.form.get("decimal", "."),
-            encoding=request.form.get("encoding", "utf-8"),
+            sheet=request.form.get("sheet"),
+            sep=None if sep in ("", "auto") else ("\t" if sep == "\\t" else sep),
             na_values=request.form.get("na_values", "?, NA, N/A, null, -"),
-            header=request.form.get("header", "true"),
+            decimal=request.form.get("decimal", "."),
         )
-    except LoaderError as e:
+    except ValueError as e:
         return error(str(e))
     except Exception as e:
         return error(f"Impossible de lire le fichier : {e}")
