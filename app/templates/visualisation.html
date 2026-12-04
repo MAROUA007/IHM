@@ -9,8 +9,7 @@
     <button class="subtab" data-viz="stats">Statistiques</button>
     <button class="subtab" data-viz="duplicates">Doublons</button>
     <button class="subtab" data-viz="missing">Manquants</button>
-    <button class="subtab" data-viz="hist">Histogramme</button>
-    <button class="subtab" data-viz="catdist">Catégories</button>
+    <button class="subtab" data-viz="dist">Distribution</button>
     <button class="subtab" data-viz="corr">Corrélation</button>
     <button class="subtab" data-viz="box">Boxplot</button>
   </div>
@@ -42,23 +41,25 @@
     <div class="table-wrap" id="viz-missing-table"></div>
   </div>
 
-  <div class="card viz-panel" id="viz-hist" hidden>
-    <div class="card-head"><h3>Histogramme</h3></div>
+  <div class="card viz-panel" id="viz-dist" hidden>
+    <div class="card-head"><h3>Distribution d'un attribut</h3></div>
     <div class="controls">
-      <label>Attribut numérique <select id="hist-col"></select></label>
-      <label>Nombre d'intervalles <input type="number" id="hist-bins" value="10" min="2" max="100"></label>
-      <button class="btn primary" id="btn-hist">Tracer</button>
+      <label>Afficher
+        <select id="dist-kind">
+          <option value="all">tous les attributs</option>
+          <option value="numeric">les numériques</option>
+          <option value="categorical">les catégoriels</option>
+        </select>
+      </label>
+      <label>Attribut <select id="dist-col"></select></label>
+      <label id="dist-bins-field">Nombre d'intervalles
+        <input type="number" id="dist-bins" min="2" max="100" placeholder="automatique">
+      </label>
+      <button class="btn primary" id="btn-dist">Tracer</button>
     </div>
-    <div class="plot" id="hist-plot"></div>
-  </div>
-
-  <div class="card viz-panel" id="viz-catdist" hidden>
-    <div class="card-head"><h3>Distribution d'un attribut catégoriel</h3></div>
-    <div class="controls">
-      <label>Attribut catégoriel <select id="cat-col"></select></label>
-      <button class="btn primary" id="btn-cat">Tracer</button>
-    </div>
-    <div class="plot" id="cat-plot"></div>
+    <p class="muted small" id="dist-help">Numérique : histogramme. Laissez le nombre d'intervalles vide pour un choix automatique. L'axe va toujours du min au max : seule la largeur des barres change.</p>
+    <div class="chart-box"><canvas id="dist-chart"></canvas></div>
+    <p class="chart-note" id="dist-note"></p>
   </div>
 
   <div class="card viz-panel" id="viz-corr" hidden>
@@ -76,12 +77,15 @@
   </div>
 
   <div class="card viz-panel" id="viz-box" hidden>
-    <div class="card-head"><h3>Boxplot</h3></div>
+    <div class="card-head"><h3>Boxplots</h3><span class="chip">outliers : hors [Q1 − 1,5·IQR ; Q3 + 1,5·IQR]</span></div>
+    <p class="muted small">Cochez les attributs numériques à afficher : un boxplot par attribut, chacun sur sa propre échelle. <span id="box-count"></span></p>
+    <div class="col-picker" id="box-cols"></div>
     <div class="controls">
-      <label>Attribut numérique <select id="box-col"></select></label>
+      <button class="btn small" id="box-all">Tout cocher</button>
+      <button class="btn small" id="box-none">Tout décocher</button>
       <button class="btn primary" id="btn-box">Tracer</button>
     </div>
-    <div class="plot" id="box-plot"></div>
+    <div class="box-list" id="box-plot"></div>
   </div>
 {% endblock %}
 

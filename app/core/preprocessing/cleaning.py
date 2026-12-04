@@ -180,6 +180,81 @@ def convert_types(df, types):
 
 
 # ---------------------------------------------------------------------------
+# 3 bis. Nombres écrits en texte : '8888', (8888), "1 234,5", 12 %
+# ---------------------------------------------------------------------------
+_WRAPPERS = re.compile(r"""^[\s'"`«»“”‘’(\[{]+|[\s'"`«»“”‘’)\]}]+$""")
+_SPACES = re.compile(r"[\s  ]+")
+_DECIMAL_COMMA = re.compile(r"^[+-]?\d+,\d+$")
+_THOUSANDS_COMMA = re.compile(r"^[+-]?\d{1,3}(,\d{3})+(\.\d+)?$")
+
+
+def _clean_number_text(value):
+    """'8888' -> 8888, (8888) -> 8888, "1 234,5" -> 1234.5, "12 %" -> 12 ; sinon le texte nettoyé."""
+    if pd.isna(value):
+        return value
+    v = _WRAPPERS.sub("", str(value))
+    v = _SPACES.sub("", v)
+    if v.endswith("%"):
+        v = v[:-1]
+    if _THOUSANDS_COMMA.match(v):
+        v = v.replace(",", "")
+    elif _DECIMAL_COMMA.match(v):
+        v = v.replace(",", ".")
+    return v
+
+
+def suggest_numeric_text(df, target=None, threshold=0.8):
+    """Colonnes texte dont au moins `threshold` des valeurs sont des nombres une fois
+    retirés guillemets, parenthèses, espaces et « % ». Ne modifie rien."""
+    out = []
+    for col in _text_columns(df):
+        if col == target:
+            continue
+        raw = df[col].dropna()
+        if raw.empty:
+            continue
+        cleaned = raw.map(_clean_number_text)
+        parsed = pd.to_numeric(cleaned, errors="coerce")
+        ok = parsed.notna()
+        ratio = ok.mean()
+        if ratio < threshold:
+            continue
+        changed = raw[ok & (raw.astype(str) != cleaned.astype(str))]
+        out.append({
+            "column": col,
+            "percent_numeric": round(ratio * 100, 1),
+            "n_invalid": int((~ok).sum()),
+            "invalid_examples": sorted(set(map(str, raw[~ok])))[:5],
+            "examples": [{"before": str(v), "after": float(parsed[i])}
+                         for i, v in changed.head(5).items()],
+        })
+    return out
+
+
+def convert_numeric_text(df, columns):
+    """Convertit en nombres les colonnes données ; ce qui n'est pas un nombre devient manquant."""
+    unknown = [c for c in columns if c not in df.columns]
+    if unknown:
+        raise ValueError(f"colonnes introuvables : {unknown}")
+    out = df.copy()
+    lost = {}
+    for col in columns:
+        before = out[col].notna()
+        new = pd.to_numeric(out[col].map(_clean_number_text), errors="coerce")
+        n_lost = int((before & new.isna()).sum())
+        if n_lost:
+            lost[col] = n_lost
+        if pd.api.types.is_float_dtype(new) and (new.dropna() % 1 == 0).all():
+            new = new.astype("Int64") if new.isna().any() else new.astype("int64")
+        out[col] = new
+    summary = f"{len(columns)} colonne(s) converties en nombres"
+    if lost:
+        summary += " ; devenues manquantes (non numériques) : " + \
+                   ", ".join(f"{c} ({n})" for c, n in lost.items())
+    return out, _info("convert_numeric_text", {"columns": list(columns)}, summary)
+
+
+# ---------------------------------------------------------------------------
 # 4. Colonnes inutiles
 # ---------------------------------------------------------------------------
 def suggest_useless_columns(df, target=None, missing_threshold=0.6):

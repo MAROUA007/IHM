@@ -36,7 +36,7 @@ const STATE_KEY = 'dm-ui-state';
 const DEFAULT_STATE = {
   loaded: false, file: null, shape: null,
   columns: [], numeric: [], categorical: [], dtypes: [],
-  target: null, split: false, splitInfo: null,
+  target: null, split: false, splitInfo: null, post: null,
   trained: {},
   log: [],
 };
@@ -99,6 +99,14 @@ function renderTable(container, columns, rows) {
     <tbody>${rows.map((r) => `<tr>${r.map((v) => `<td class="${typeof v === 'number' ? 'num' : ''}">${esc(fmt(v))}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
 }
 
+function renderDuplicates(container, d) {
+  if (!d || !d.count) { container.innerHTML = '<div class="empty">Aucune ligne en double.</div>'; return; }
+  const copy = d.is_copy || [];
+  const more = d.involved > d.rows.length ? `<p class="inline-note">${d.rows.length} premières lignes affichées sur ${d.involved}.</p>` : '';
+  container.innerHTML = `<table><thead><tr>${d.columns.map((c) => `<th>${esc(c)}</th>`).join('')}</tr></thead>
+    <tbody>${d.rows.map((r, i) => `<tr class="${copy[i] ? 'dup-copy' : ''}">${r.map((v) => `<td class="${typeof v === 'number' ? 'num' : ''}">${esc(fmt(v))}</td>`).join('')}</tr>`).join('')}</tbody></table>${more}`;
+}
+
 function fillSelect(sel, options, { placeholder = null } = {}) {
   if (!sel) return;
   const prev = sel.multiple ? $$('option:checked', sel).map((o) => o.value) : sel.value;
@@ -128,10 +136,15 @@ function drawChart(id, config) {
 
 function renderFingerprint(o, animate = true) {
   const rows = o.shape[0];
-  const missTotal = o.missing.reduce((s, m) => s + m.count, 0);
-  const stat = (v, l, alert) => `<div class="stat${alert ? ' alert' : ''}"><span class="v">${v}</span><span class="l">${l}</span></div>`;
+  const missTotal = o.missing.reduce((s, m) => s + m.count, 0), cells = rows * o.shape[1];
+  const share = (n, total) => (total ? `${n / total * 100 < 0.1 ? '< 0,1' : (n / total * 100).toFixed(1).replace('.', ',')} %` : '');
+  const stat = (v, l, note = '', tip = '') => `<div class="stat${note ? ' alert' : ''}"${tip ? ` title="${esc(tip)}"` : ''}>
+    <span class="v">${v}${note ? `<span class="pct">${note}</span>` : ''}</span><span class="l">${l}</span></div>`;
   $('#fp-stats').innerHTML = stat(rows, 'Lignes') + stat(o.shape[1], 'Colonnes')
-    + stat(o.duplicates.count, 'Doublons', o.duplicates.count > 0) + stat(missTotal, 'Valeurs manquantes', missTotal > 0);
+    + stat(o.duplicates.count, 'Doublons', o.duplicates.count ? share(o.duplicates.count, rows) : '',
+      o.duplicates.count ? `${share(o.duplicates.count, rows)} des lignes sont des copies d'une autre ligne` : '')
+    + stat(missTotal, 'Valeurs manquantes', missTotal ? share(missTotal, cells) : '',
+      missTotal ? `${share(missTotal, cells)} des cellules du jeu sont vides` : '');
   $('#fp-summary').textContent = state.file || 'Aucun fichier importé';
 
   const box = $('#fp-bars');
@@ -212,6 +225,8 @@ function applyInfo(res) {
   if (res.columns) state.columns = res.columns;
   if (res.numeric_columns) state.numeric = res.numeric_columns;
   if (res.categorical_columns) state.categorical = res.categorical_columns;
+  if (res.post) state.post = res.post;
+  if (state.split && res.n_train !== undefined) state.splitInfo = { n_train: res.n_train, n_test: res.n_test };
   saveState();
   PAGE.refresh?.();
   updateStatus();
@@ -226,6 +241,7 @@ function updateStatus() {
   };
   $$('.nav-item').forEach((b) => b.classList.toggle('done', !!done[b.dataset.section]));
   $$('.needs-split').forEach((c) => c.classList.toggle('locked', !state.split));
+  $$('.before-split').forEach((c) => c.classList.toggle('frozen', state.split));
 }
 
 function applyDataGate() {
