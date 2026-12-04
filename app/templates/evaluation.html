@@ -24,6 +24,13 @@
         <div class="card-head"><h3>Matrice de confusion</h3></div>
         <p class="muted small">En ligne la classe réelle, en colonne la classe prédite.</p>
         <div class="table-wrap" id="cm-table"></div>
+        <p id="cm-help" class="muted small"></p>
+
+        <section id="cm-detail" hidden>
+          <h4 id="cm-detail-title" tabindex="-1"></h4>
+          <p id="cm-detail-count" class="muted small"></p>
+          <div id="cm-detail-table" class="table-wrap"></div>
+        </section>
       </div>
       <div class="card">
         <div class="card-head"><h3>Courbe ROC</h3></div>

@@ -7,17 +7,58 @@ from flask import Blueprint, jsonify, render_template, request, send_file
 from app.core import exploration as ex
 from app.core.preprocessing import cleaning as cl
 from app.core.preprocessing.history import add_step
+from app.core.preprocessing import transform
 from app.core.split import split_data
 from app.session_store import get_state, has_data
 from app.utils import df_info, error, not_ready, ok, require_data
+from copy import deepcopy
 
 bp = Blueprint("preprocessing", __name__, url_prefix="/preprocessing")
 
+UNDO_LIMIT = 5
+UNDO_FIELDS = (
+    "df", "history", "transformers",
+    "X_train", "X_test", "y_train", "y_test",
+)
+
+
+def _undo_stack(state):
+    stack = state.setdefault("preprocessing_undo", [])
+
+    # Un autre fichier ou une autre cible démarre un nouvel historique.
+    if stack and (
+        stack[-1]["raw"] is not state["df_raw"]
+        or stack[-1]["target"] != state["target"]
+        or stack[-1]["history_after"] != state["history"]
+    ):
+        stack.clear()
+
+    return stack
+
+
+def _snapshot(state):
+    return deepcopy({key: state[key] for key in UNDO_FIELDS})
+
+
+def _remember_step(stack, state, before):
+    stack.append({
+        "before": before,
+        "raw": state["df_raw"],
+        "target": state["target"],
+        "history_after": deepcopy(state["history"]),
+    })
+    del stack[:-UNDO_LIMIT]
 
 @bp.route("/")
 def index():
-    return render_template("preprocessing.html", active="preprocessing", has_data=has_data(),
-                           needs_data=True)
+    loaded = has_data()
+    return render_template(
+        "preprocessing.html",
+        active="preprocessing",
+        has_data=loaded,
+        needs_data=True,
+        can_undo=loaded and bool(_undo_stack(get_state())),
+    )
 
 
 @bp.route("/categories")
@@ -52,10 +93,52 @@ def run_step(step):
     handler = STEPS.get(step)
     if handler is None:
         return not_ready(f"L'étape « {step} »")
+
+    state = get_state()
+    params = request.get_json(silent=True) or {}
+
     try:
-        return handler(get_state(), request.get_json(silent=True) or {})
+        if step == "analyze":
+            return handler(state, params)
+
+        if step == "reset":
+            response = handler(state, params)
+            state.pop("preprocessing_undo", None)
+            return response
+
+        stack = _undo_stack(state)
+        before = _snapshot(state)
+        response = handler(state, params)
+        _remember_step(stack, state, before)
+        return response
     except ValueError as e:
         return error(str(e))
+
+
+@bp.route("/undo", methods=["POST"])
+@require_data
+def undo():
+    state = get_state()
+    stack = _undo_stack(state)
+    if not stack:
+        return error("Aucune étape à annuler.")
+
+    before = stack[-1]["before"]
+    split = before["X_train"] is not None
+
+    response = ok(**df_info(
+        before["df"],
+        message="Dernière étape annulée.",
+        can_undo=len(stack) > 1,
+        history_steps=[entry["step"] for entry in before["history"]],
+        split=split,
+        n_train=len(before["X_train"]) if split else None,
+        n_test=len(before["X_test"]) if split else None,
+    ))
+
+    state.update(before, models={}, results={})
+    stack.pop()
+    return response
 
 
 def _before_split(state):
@@ -67,13 +150,59 @@ def _before_split(state):
 def _save(state, df, info, **extra):
     state["df"] = df
     add_step(state, info["step"], info["params"])
-    return ok(**df_info(df, message=info["summary"], **extra))
+    return ok(**df_info(
+        df,
+        message=info["summary"],
+        history_step=info["step"],
+        **extra,
+    ))
 
 
 def _types(state, _p):
     _before_split(state)
     df, info = cl.optimize_types(state["df"], target=state["target"])
     return _save(state, df, info, details=info["details"])
+
+@bp.get("/column-types")
+@require_data
+def column_types():
+    state = get_state()
+    df = state["df"]
+
+    columns = [
+        {"name": str(column), "dtype": str(dtype)}
+        for column, dtype in df.dtypes.items()
+        if column != state["target"]
+    ]
+
+    return ok(columns=columns, locked=state["X_train"] is not None)
+
+
+def _convert_selected_types(state, p):
+    _before_split(state)
+
+    choices = p.get("types")
+    if not isinstance(choices, dict) or not choices:
+        raise ValueError("Choisissez au moins une colonne et son nouveau type.")
+
+    # Les noms reçus en JSON sont du texte, même pour un en-tête numérique.
+    columns_by_name = {str(column): column for column in state["df"].columns}
+    types = {}
+
+    for name, kind in choices.items():
+        if name not in columns_by_name:
+            raise ValueError(f"Colonne introuvable : {name}")
+
+        column = columns_by_name[name]
+        if column == state["target"]:
+            raise ValueError("La colonne cible est protégée.")
+        if not isinstance(kind, str):
+            raise ValueError(f"Type invalide pour la colonne « {name} ».")
+
+        types[column] = kind
+
+    df, info = cl.convert_types(state["df"], types)
+    return _save(state, df, info)
 
 
 def _analyze(state, p):
@@ -153,6 +282,47 @@ def _split(state, p):
     return ok(**df_info(state["df"], n_train=n_train, n_test=n_test,
                         message=f"{n_train} lignes pour le train, {n_test} pour le test"))
 
+def _transform(state, name, params):
+    base = transform.original_split(state)
+    steps = transform.recipe(state)
+    steps[name] = params
+
+    # Repartir du split initial permet de changer une option après un premier clic.
+    (train, test, y_train, y_test), fitted = transform.prepare(base, steps)
+
+    history = [
+        entry for entry in state["history"]
+        if entry["step"] not in transform.TRANSFORMS
+    ]
+
+    state.update(
+        X_train=train,
+        X_test=test,
+        y_train=y_train,
+        y_test=y_test,
+        models={},
+        results={},
+        transformers={},
+        history=history,
+    )
+
+    for step_name, apply in fitted.items():
+        add_step(
+            state,
+            step_name,
+            steps[step_name],
+            apply=transform.for_prediction(step_name, apply),
+            fitted=apply,
+        )
+
+    return ok(**df_info(
+        state["df"],
+        n_train=len(train),
+        n_test=len(test),
+        models_invalidated=True,
+        message=f"Train : {len(train)} lignes, test : {len(test)} lignes.",
+    ))
+
 
 def _reset(state, _p):
     df = state["df_raw"].copy()
@@ -164,11 +334,16 @@ def _reset(state, _p):
 
 STEPS = {
     "types": _types,
+    "convert_types": _convert_selected_types,
     "analyze": _analyze,
     "drop_attributes": _drop_attributes,
     "duplicates": _duplicates,
     "standardize": _standardize,
     "split": _split,
+    "missing": lambda state, p: _transform(state, "missing", p),
+    "outliers": lambda state, p: _transform(state, "outliers", p),
+    "encoding": lambda state, p: _transform(state, "encoding", p),
+    "normalization": lambda state, p: _transform(state, "normalization", p),
     "reset": _reset,
 }
 
@@ -209,8 +384,12 @@ def _log(state, steps):
 def _apply(state, df_new, steps):
     """Enregistre le nouveau df et renvoie la réponse standard."""
     steps = steps if isinstance(steps, list) else [steps]
+    stack = _undo_stack(state) if steps else None
+    before = _snapshot(state) if steps else None
     state["df"] = df_new
     _log(state, steps)
+    if steps:
+        _remember_step(stack, state, before)
     return jsonify(ok=True,
                    steps=steps,
                    shape=ex.get_shape(df_new),
@@ -311,4 +490,5 @@ def cleaning_reset():
     if state["df_raw"] is None:
         raise ApiError("Dataset d'origine introuvable : réimportez le fichier.")
     state["history"].clear()
+    state.pop("preprocessing_undo", None)
     return _apply(state, state["df_raw"].copy(), [])

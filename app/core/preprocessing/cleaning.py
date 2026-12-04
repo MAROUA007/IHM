@@ -138,11 +138,25 @@ def harmonize_categories(df, mapping=None, columns=None):
 # 3. Conversion de types
 # ---------------------------------------------------------------------------
 def _convert_series(s, kind):
-    if kind == "int":
-        return pd.to_numeric(s, errors="raise").astype("Int64") if s.isna().any() \
-            else pd.to_numeric(s, errors="raise").astype("int64")
-    if kind == "float":
-        return pd.to_numeric(s, errors="raise").astype("float64")
+    #changer à cause du tableau détaillé dans la matrice de confusion
+    if kind in ("int", "float"):
+        if not pd.api.types.is_numeric_dtype(s):
+            text = s.astype("string").str.strip()
+            text = text.str.replace(r"""^(["'])(.*)\1$""", r"\2", regex=True)
+            text = text.str.strip()
+            s = text.mask(text.eq(""))
+
+        numeric = pd.to_numeric(s, errors="raise")
+
+        if kind == "float":
+            return numeric.astype("float64")
+
+        values = numeric.dropna()
+        if (values % 1 != 0).any():
+            raise ValueError("La colonne contient une valeur non entière.")
+
+        # Int64 accepte aussi les valeurs manquantes.
+        return numeric.astype("Int64")
     if kind == "str":
         return s.astype("str").where(s.notna(), None)
     if kind == "category":

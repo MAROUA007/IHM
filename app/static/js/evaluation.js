@@ -17,15 +17,82 @@ function renderEval() {
     i < correct ? `<i class="ok${i % 3 === 1 ? ' h' : ''}"></i>` : '<i class="ko"></i>').join('');
   $('#dot-count').textContent = `${correct}/${total}`;
 
-  $('#cm-table').innerHTML = `<table class="cm"><thead><tr><th class="corner">réel / prédit</th>${labels.map((l) => `<th>${esc(l)}</th>`).join('')}</tr></thead>
-    <tbody>${matrix.map((row, i) => `<tr><th>${esc(labels[i])}</th>${row.map((v, j) =>
-      `<td class="${i === j ? 'diag' : (v ? 'err' : 'zero')}">${v}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+   const examples = r.confusion_matrix.examples;
+  $('#cm-detail').hidden = true;
+  $('#cm-help').textContent = examples
+    ? 'Cliquez sur une case non vide pour voir les observations du test.'
+    : 'Réentraînez ce modèle pour explorer les observations de chaque case.';
+
+  const header = labels.map(label => `<th scope="col">${esc(label)}</th>`).join('');
+
+  const body = matrix.map((row, i) => {
+    const cells = row.map((count, j) => {
+      const css = i === j ? 'diag' : (count ? 'err' : 'zero');
+
+      if (!examples || count === 0) {
+        return `<td class="${css}">${count}</td>`;
+      }
+
+      const description = `Réelle ${labels[i]}, prédite ${labels[j]}, ${count} observations`;
+      return `<td class="${css}">
+        <button type="button" class="btn" data-row="${i}" data-col="${j}"
+                aria-label="${esc(description)}">
+          ${count}
+        </button>
+      </td>`;
+    }).join('');
+
+    return `<tr><th scope="row">${esc(labels[i])}</th>${cells}</tr>`;
+  }).join('');
+
+  $('#cm-table').innerHTML = `
+    <table class="cm">
+      <thead><tr><th class="corner">réel / prédit</th>${header}</tr></thead>
+      <tbody>${body}</tbody>
+    </table>`;
 
   showImage($('#roc-plot'), r.roc_image, 'Courbe ROC');
   $('#tree-box').hidden = !r.tree_image;
   if (r.tree_image) showImage($('#tree-plot'), r.tree_image, 'Arbre de décision');
   renderDepthCurve(r.depth_curve);
 }
+
+$('#cm-table').addEventListener('click', (event) => {
+  const button = event.target.closest('button[data-row][data-col]');
+  if (!button) return;
+
+  const model = $('#eval-model').value;
+  const { labels, matrix, examples } = state.trained[model].confusion_matrix;
+  const i = Number(button.dataset.row);
+  const j = Number(button.dataset.col);
+  const rows = examples.cells[i][j];
+  const total = matrix[i][j];
+
+  const kind = i === j ? 'Prédiction correcte' : 'Erreur de classification';
+  $('#cm-detail-title').textContent =
+    `${kind} · classe réelle « ${labels[i]} », classe prédite « ${labels[j]} »`;
+
+  $('#cm-detail-count').textContent =
+    `${rows.length} observation(s) affichée(s) sur ${total}.`;
+
+  const header = examples.columns
+    .map(column => `<th scope="col">${esc(column)}</th>`)
+    .join('');
+
+  const body = rows.map(row => {
+    const cells = row.map(value => `<td>${esc(value)}</td>`).join('');
+    return `<tr>${cells}</tr>`;
+  }).join('');
+
+  $('#cm-detail-table').innerHTML = `
+    <table>
+      <thead><tr>${header}</tr></thead>
+      <tbody>${body}</tbody>
+    </table>`;
+
+  $('#cm-detail').hidden = false;
+  $('#cm-detail-title').focus();
+});
 
 function renderDepthCurve(d) {
   $('#depth-box').hidden = !d;

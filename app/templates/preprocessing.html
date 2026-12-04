@@ -26,7 +26,36 @@
         <p class="muted small">Réduit la mémoire : entiers et réels plus compacts, texte converti en catégories.</p>
         <button class="btn primary" id="btn-types">Optimiser les types</button>
         <div id="types-result"></div>
-      </div>
+       <div class="card step" id="type-conversion-card"
+     data-types-url="{{ url_for('preprocessing.column_types') }}">
+
+  <div class="step-head">
+    <h3>Convertir les types</h3>
+  </div>
+
+  <p class="muted small" id="type-conversion-help">
+    Cochez les colonnes à modifier, puis choisissez un type pour chacune.
+  </p>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th scope="col">Colonne</th>
+          <th scope="col">Type actuel</th>
+          <th scope="col">Nouveau type</th>
+        </tr>
+      </thead>
+      <tbody id="type-conversion-rows"></tbody>
+    </table>
+  </div>
+
+  <button type="button" class="btn primary" id="btn-convert-types" disabled>
+    Convertir la sélection
+  </button>
+</div>
+       </button>
+        </div>
 
       <div class="card step">
         <div class="step-head"><span class="step-num">2</span><h3>Retirer les attributs inutiles</h3></div>
@@ -140,6 +169,13 @@
     <aside class="card journal">
       <div class="card-head"><h3>Journal</h3><span class="chip" id="log-count">0</span></div>
       <ol id="pipeline-log" class="log"></ol>
+      <button
+             type="button"
+              class="btn"
+              id="btn-undo"
+             {% if not can_undo %}disabled{% endif %}>
+                    Annuler la dernière étape
+       </button>
     </aside>
   </div>
 {% endblock %}
