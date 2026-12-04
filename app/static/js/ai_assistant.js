@@ -337,6 +337,132 @@
       });
     }
 
+    // -------------------------------------------------------------------
+    // Résumé du dataset pour le mode Démo
+    // -------------------------------------------------------------------
+    // En mode Démo (API_CONFIG.MOCK), le dataset reste dans le navigateur :
+    // le serveur Flask ne le connaît pas. On envoie donc un résumé compact
+    // (jamais les lignes du fichier) pour que l'assistant puisse en parler.
+    // En mode Réel, le contexte vient du serveur : on n'envoie rien.
+
+    var MAX_CONTEXTE_LOCAL = 3800;
+
+    function resumeDatasetLocal() {
+      try {
+        if (typeof API_CONFIG === "undefined" || !API_CONFIG.MOCK) {
+          return "";
+        }
+
+        var brut = sessionStorage.getItem("dm-mock-server");
+        if (!brut) {
+          return "";
+        }
+
+        var etat = JSON.parse(brut);
+        var lignes = Array.isArray(etat && etat.data) ? etat.data : [];
+        if (!lignes.length) {
+          return "";
+        }
+
+        var colonnes = Object.keys(lignes[0] || {});
+        var parties = [
+          "Dataset chargé dans l'application (mode démonstration ; résumé fourni par l'interface).",
+          "- Nombre de lignes : " + lignes.length,
+          "- Nombre de colonnes : " + colonnes.length,
+          "",
+          "Colonnes (nom | type | valeurs manquantes | valeurs distinctes | min / moyenne / max) :",
+        ];
+
+        colonnes.forEach(function (nom) {
+          var manquantes = 0;
+          var distinctes = {};
+          var numerique = true;
+          var nombres = [];
+
+          for (var i = 0; i < lignes.length; i++) {
+            var valeur = lignes[i][nom];
+            if (
+              valeur === null ||
+              valeur === undefined ||
+              valeur === "" ||
+              (typeof valeur === "number" && isNaN(valeur))
+            ) {
+              manquantes++;
+              continue;
+            }
+            distinctes[valeur] = true;
+            if (numerique) {
+              var nombre = typeof valeur === "number" ? valeur : Number(String(valeur).replace(",", "."));
+              if (isNaN(nombre)) {
+                numerique = false;
+              } else {
+                nombres.push(nombre);
+              }
+            }
+          }
+
+          var ligne =
+            "- " + nom +
+            " | " + (numerique ? "numérique" : "texte") +
+            " | " + manquantes +
+            " | " + Object.keys(distinctes).length;
+
+          if (numerique && nombres.length) {
+            var somme = 0;
+            for (var j = 0; j < nombres.length; j++) {
+              somme += nombres[j];
+            }
+            var arrondir = function (v) {
+              return Math.round(v * 100) / 100;
+            };
+            ligne += " | " + arrondir(Math.min.apply(null, nombres)) +
+              " / " + arrondir(somme / nombres.length) +
+              " / " + arrondir(Math.max.apply(null, nombres));
+          }
+
+          parties.push(ligne);
+        });
+
+        // Lignes entièrement dupliquées (on borne le calcul pour les gros fichiers).
+        var vues = {};
+        var doublons = 0;
+        var limite = Math.min(lignes.length, 5000);
+        for (var k = 0; k < limite; k++) {
+          var cle = JSON.stringify(lignes[k]);
+          if (vues[cle]) {
+            doublons++;
+          } else {
+            vues[cle] = true;
+          }
+        }
+        parties.push("", "- Lignes entièrement dupliquées : " + doublons);
+
+        // Colonne cible choisie dans l'application.
+        if (etat.target) {
+          var classes = {};
+          for (var m = 0; m < lignes.length; m++) {
+            var classe = lignes[m][etat.target];
+            if (classe !== null && classe !== undefined && classe !== "") {
+              classes[classe] = true;
+            }
+          }
+          parties.push(
+            "- Colonne cible : " + etat.target +
+            " (classes : " + Object.keys(classes).slice(0, 10).join(", ") + ")"
+          );
+        }
+
+        var texte = parties.join("\n");
+        if (texte.length > MAX_CONTEXTE_LOCAL) {
+          texte = texte.slice(0, MAX_CONTEXTE_LOCAL) + "\n[...résumé tronqué...]";
+        }
+        return texte;
+      } catch (e) {
+        // Un résumé absent n'empêche pas la question de partir.
+        return "";
+      }
+    }
+
     async function envoyer(questionBrute) {
       var question = (questionBrute || "").trim();
       if (!question || enCours) {
@@ -371,7 +497,7 @@
           body: JSON.stringify({
             question: question,
             history: historique,
-            context: "",
+            context: resumeDatasetLocal(),
           }),
           signal: controleur.signal,
         });

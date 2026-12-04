@@ -394,6 +394,26 @@
   text-align: right;
 }
 
+/* Cohabitation avec les notifications ----------------------------- */
+/* #toasts (style.css) est ancré dans le même coin que le bouton      */
+/* flottant, avec le même z-index : le bouton passait devant. On       */
+/* remonte les notifications au-dessus du bouton et on les met devant. */
+/* 24px = marge du bouton, 42px = sa hauteur, 12px = espace.           */
+
+#toasts {
+  bottom: calc(24px + 42px + 12px);
+  z-index: 70;
+}
+
+/* Panneau ouvert : il occupe le coin bas-droit, on décale les         */
+/* notifications à sa gauche pour qu'elles restent lisibles.           */
+
+@media (min-width: 641px) {
+  body:has(.ai-panel:not([hidden])) #toasts {
+    right: calc(24px + min(400px, calc(100vw - 32px)) + 16px);
+  }
+}
+
 /* Mobile ----------------------------------------------------------- */
 
 @media (max-width: 640px) {
@@ -412,5 +432,17 @@
 
   .ai-hint {
     display: none;
+  }
+
+  /* Même principe sur mobile, avec la marge réduite du bouton. */
+  #toasts {
+    bottom: calc(16px + 42px + 12px);
+    left: 16px;
+  }
+
+  /* Panneau plein écran : les notifications passent en haut. */
+  body:has(.ai-panel:not([hidden])) #toasts {
+    top: 12px;
+    bottom: auto;
   }
 }

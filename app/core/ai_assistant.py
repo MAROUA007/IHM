@@ -14,6 +14,7 @@ d'environnement GEMINI_API_KEY du fichier `.env` (racine du projet).
 
 from __future__ import annotations
 
+import logging
 import os
 from pathlib import Path
 from typing import Any, Iterable, Optional
@@ -31,6 +32,9 @@ try:
     load_dotenv(ENV_PATH)
 except ImportError:  # python-dotenv absent : l'application démarre quand même
     pass
+
+# Trace technique des erreurs API : visible dans le terminal Flask uniquement.
+logger = logging.getLogger(__name__)
 
 # Modèle utilisé (modifiable dans .env sans toucher au code).
 MODELE_PAR_DEFAUT = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
@@ -338,6 +342,10 @@ def _traduire_erreur(exception: Exception) -> AssistantError:
     statut = str(getattr(exception, "status", "") or "").upper()
     message = str(getattr(exception, "message", "") or exception)
     texte = f"{nom} {statut} {message}".upper()
+
+    # On garde la vraie erreur dans le terminal Flask : le message affiché
+    # dans le chat reste générique, mais le diagnostic est possible.
+    logger.warning("Erreur de l'API Gemini : %s: %s", nom, exception)
 
     if "TIMEOUT" in texte or "DEADLINE" in texte or isinstance(exception, TimeoutError):
         return AssistantTimeoutError()

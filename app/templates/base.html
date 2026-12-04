@@ -1,37 +1,39 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="fr">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>{% block title %}Data Mining{% endblock %}</title>
-    <link
-      rel="stylesheet"
-      href="{{ url_for('static', filename='css/style.css') }}"
-    />
-    <script src="{{ url_for('static', filename='vendor/chart.umd.js') }}"></script>
-  </head>
-  <body data-page="{{ active }}">
-    <div class="shell">
-      {% include "partials/_topbar.html" %} {% include "partials/_overview.html"
-      %}
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Data Mining{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+  <script src="{{ url_for('static', filename='vendor/chart.umd.js') }}"></script>
+</head>
+<body data-page="{{ active }}">
+<div class="shell">
 
-      <main class="content">
-        <div class="page-head">
-          <h1>{% block heading %}{% endblock %}</h1>
-          {% block head_actions %}{% endblock %}
-        </div>
-        {% block subtitle %}{% endblock %} {% if needs_data %}{% include
-        "partials/_no_data.html" %}{% endif %}
-        <div id="page-body">{% block content %}{% endblock %}</div>
-      </main>
+  {% include "partials/_topbar.html" %}
+
+  {% include "partials/_overview.html" %}
+
+  <main class="content">
+    <div class="page-head">
+      <h1>{% block heading %}{% endblock %}</h1>
+      {% block head_actions %}{% endblock %}
     </div>
+    {% block subtitle %}{% endblock %}
 
-    <div id="toasts" aria-live="polite"></div>
+    {% if needs_data %}{% include "partials/_no_data.html" %}{% endif %}
+    <div id="page-body">
+      {% block content %}{% endblock %}
+    </div>
+  </main>
+</div>
 
-    {% include "partials/_assistant.html" %}
+<div id="toasts" aria-live="polite"></div>
 
-    <script src="{{ url_for('static', filename='js/api.js') }}"></script>
-    <script src="{{ url_for('static', filename='js/main.js') }}"></script>
-    {% block scripts %}{% endblock %}
-  </body>
+{% include "partials/_assistant.html" %}
+
+<script src="{{ url_for('static', filename='js/api.js') }}"></script>
+<script src="{{ url_for('static', filename='js/main.js') }}"></script>
+{% block scripts %}{% endblock %}
+</body>
 </html>

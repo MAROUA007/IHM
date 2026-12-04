@@ -16,12 +16,15 @@ pour rejouer l'étape sur une nouvelle saisie (page Prédiction).
 import re
 
 import pandas as pd
+import numpy as np
 
 # Valeurs interprétées comme booléennes (comparées après strip + minuscules).
 _TRUE_TOKENS = {"1", "1.0", "yes", "y", "true", "t", "oui", "o", "vrai"}
 _FALSE_TOKENS = {"0", "0.0", "no", "n", "false", "f", "non", "faux"}
 
 _CONVERTIBLE = {"int", "float", "str", "category", "bool", "datetime"}
+# Textes qui veulent dire « valeur absente » (comparés en minuscules).
+_MISSING_TOKENS = {"", "na", "n/a", "nan", "null", "none", "?", "-", "--", "nd", "n.d."}
 
 
 def _info(step, params, summary):
@@ -221,13 +224,98 @@ def drop_columns(df, columns, target=None):
     return out, _info("drop_columns", {"columns": list(columns)},
                       f"{len(columns)} colonne(s) supprimée(s)")
 
+# ---------------------------------------------------------------------------
+# 5. Nombres écrits en texte ("8000", " 12 500 ", "3,5")
+# ---------------------------------------------------------------------------
+def _parse_number(value):
+    """Convertit un texte en float, ou NaN si ce n'est pas un nombre.
+
+    Gère les espaces (y compris insécables) et apostrophes de milliers,
+    la virgule décimale ("3,5") et les formats mixtes ("1.234,5" / "1,234.5" :
+    le dernier séparateur est la décimale). Un séparateur seul est lu comme
+    décimale : "8.000" donne 8.0.
+    """
+    if pd.isna(value):
+        return np.nan
+    text = str(value).replace("\u00a0", " ").strip()
+    if text.lower() in _MISSING_TOKENS:
+        return np.nan
+    text = re.sub(r"[\s']", "", text)
+    if "," in text and "." in text:
+        decimal = "," if text.rfind(",") > text.rfind(".") else "."
+        thousands = "." if decimal == "," else ","
+        text = text.replace(thousands, "").replace(decimal, ".")
+    elif "," in text:
+        text = text.replace(",", ".")
+    if re.fullmatch(r"[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?", text):
+        return float(text)
+    return np.nan
+
+
+def _is_missing_token(value):
+    return pd.isna(value) or str(value).replace("\u00a0", " ").strip().lower() in _MISSING_TOKENS
+
+
+def suggest_numeric_columns(df, threshold=0.9):
+    """Colonnes texte qui contiennent en fait des nombres : {colonne: détails}.
+
+    Une colonne est proposée si au moins `threshold` (90 %) de ses valeurs
+    renseignées sont des nombres. Les autres valeurs ("abc") deviendraient NaN :
+    elles sont comptées dans `unparsable` pour que l'utilisateur voie le risque.
+    """
+    out = {}
+    for col in _text_columns(df):
+        filled = df[col][~df[col].map(_is_missing_token)]
+        if filled.empty:
+            continue
+        parsed = filled.map(_parse_number)
+        ratio = float(parsed.notna().mean())
+        if ratio >= threshold:
+            bad = filled[parsed.isna()]
+            out[col] = {"examples": filled.astype(str).head(3).tolist(),
+                        "unparsable": int(len(bad)),
+                        "bad_examples": bad.astype(str).unique()[:3].tolist()}
+    return out
+
+
+def convert_numeric_strings(df, columns=None, threshold=0.9):
+    """Transforme en nombres les colonnes texte comme "8000".
+
+    Sans `columns`, convertit toutes celles de `suggest_numeric_columns`.
+    Résultat : int64 si tout est entier et sans trou, sinon float64.
+    Les textes non numériques ("N/A", "abc") deviennent NaN.
+    """
+    out = df.copy()
+    if columns is None:
+        columns = list(suggest_numeric_columns(out, threshold))
+    unknown = [c for c in columns if c not in out.columns]
+    if unknown:
+        raise ValueError(f"colonnes introuvables : {unknown}")
+
+    lost = 0
+    for col in columns:
+        parsed = out[col].map(_parse_number).astype("float64")
+        lost += int((parsed.isna() & ~out[col].map(_is_missing_token)).sum())
+        filled = parsed.dropna()
+        if len(filled) == len(parsed) and (filled % 1 == 0).all():
+            parsed = parsed.astype("int64")
+        out[col] = parsed
+    summary = f"{len(columns)} colonne(s) texte convertie(s) en nombres"
+    if lost:
+        summary += f" ({lost} valeur(s) non numérique(s) remplacée(s) par NaN)"
+    return out, _info("convert_numeric_strings", {"columns": list(columns)}, summary)
 
 # ---------------------------------------------------------------------------
 # Nettoyage automatique (bouton « Nettoyer »)
 # ---------------------------------------------------------------------------
 def clean_dataset(df, target=None, drop_dupes=True, fix_categories=True,
-                  drop_useless=True):
-    """Enchaîne doublons -> catégories -> colonnes inutiles.
+                  drop_useless=True, fix_numeric=True):
+    """Enchaîne : nombres en texte -> catégories -> doublons -> colonnes inutiles.
+
+    `target` peut être None : la cible est choisie APRÈS le nettoyage, et ce
+    nettoyage ne dépend pas d'elle (quand elle est connue, elle est protégée).
+    Les doublons viennent après la normalisation, pour repérer aussi ceux qui
+    ne différaient que par des espaces ou des majuscules.
 
     Retourne (df_propre, steps) où `steps` est la liste des `info` de chaque
     étape réellement appliquée (prête pour l'historique).
@@ -235,15 +323,20 @@ def clean_dataset(df, target=None, drop_dupes=True, fix_categories=True,
     steps = []
     out = df
 
-    if drop_dupes and count_duplicates(out):
-        out, info = remove_duplicates(out)
-        steps.append(info)
+    if fix_numeric:
+        if suggest_numeric_columns(out):
+            out, info = convert_numeric_strings(out)
+            steps.append(info)
 
     if fix_categories:
         mapping = suggest_category_mapping(out)
         if mapping:
             out, info = harmonize_categories(out, mapping)
             steps.append(info)
+
+    if drop_dupes and count_duplicates(out):
+        out, info = remove_duplicates(out)
+        steps.append(info)
 
     if drop_useless:
         useless = suggest_useless_columns(out, target=target)
@@ -264,6 +357,11 @@ def replay_step(df, step):
     name, params = step["step"], step["params"]
     if name == "harmonize_categories":
         return harmonize_categories(df, params["mapping"])[0]
+    
+    if name == "convert_numeric_strings":
+        cols = [c for c in params["columns"] if c in df.columns]
+        return convert_numeric_strings(df, cols)[0]
+    
     if name == "convert_types":
         cols = {c: k for c, k in params["types"].items() if c in df.columns}
         return convert_types(df, cols)[0]

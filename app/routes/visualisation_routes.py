@@ -1,56 +1,16 @@
+"""Onglet « Explorer » : page + API JSON appelant `app/core/exploration.py`.
+
+Toutes les routes `/visualisation/api/...` travaillent sur le dataset courant
+(`state["df"]`) et renvoient du JSON. Les figures sont des dicts Plotly :
+côté JS, `Plotly.newPlot(div, fig.data, fig.layout)`.
+En cas d'erreur : `{"error": "message en français"}` avec un code 4xx.
+"""
 from flask import Blueprint, jsonify, render_template, request
 
-from app.core import exploration
 from app.core import exploration as ex
 from app.session_store import get_state, has_data
-from app.utils import df_info, error, fig_to_base64, ok, require_data
 
 bp = Blueprint("visualisation", __name__, url_prefix="/visualisation")
-
-
-@bp.route("/")
-def index():
-    return render_template("visualisation.html", active="visualisation", has_data=has_data(),
-                           needs_data=True)
-
-
-@bp.route("/overview")
-@require_data
-def overview():
-    df = get_state()["df"]
-    return ok(**df_info(df), **exploration.overview(df))
-
-
-PLOTS = {
-    "hist": lambda df, col: exploration.plot_hist(df, col, request.args.get("bins", 10, type=int)),
-    "catdist": exploration.plot_catdist,
-    "box": exploration.plot_box,
-}
-
-
-@bp.route("/plot")
-@require_data
-def plot():
-    kind, column = request.args.get("type"), request.args.get("column")
-    if kind not in PLOTS:
-        return error("Type de graphique inconnu.")
-    try:
-        fig = PLOTS[kind](get_state()["df"], column)
-    except ValueError as e:
-        return error(str(e))
-    return ok(image=fig_to_base64(fig))
-
-
-@bp.route("/correlation")
-@require_data
-def correlation():
-    try:
-        return ok(**exploration.correlation(get_state()["df"], request.args.get("method", "pearson")))
-    except ValueError as e:
-        return error(str(e))
-
-
-_CORR_METHODS = {"pearson", "spearman", "kendall"}
 
 
 class ApiError(ValueError):
@@ -59,6 +19,11 @@ class ApiError(ValueError):
     def __init__(self, message, status=400):
         super().__init__(message)
         self.status = status
+
+
+@bp.errorhandler(ValueError)
+def _handle_error(exc):
+    return jsonify(error=str(exc)), getattr(exc, "status", 400)
 
 
 # ---------------------------------------------------------------------------
@@ -95,11 +60,16 @@ def _int_arg(name, default, low, high):
         raise ApiError(f"Paramètre '{name}' hors limites ({low} à {high}).")
     return value
 
-@bp.errorhandler(ValueError)
-def _handle_error(exc):
-    return jsonify(error=str(exc)), getattr(exc, "status", 400)
 
-#---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# Page
+# ---------------------------------------------------------------------------
+@bp.route("/")
+def index():
+    return render_template("visualisation.html", active="visualisation", has_data=has_data())
+
+
+# ---------------------------------------------------------------------------
 # API : informations et statistiques
 # ---------------------------------------------------------------------------
 @bp.route("/api/report")
@@ -191,12 +161,10 @@ def api_scatter():
 
 @bp.route("/api/correlation")
 def api_correlation():
+    """Corrélation de Pearson entre les colonnes numériques (comme df.corr() du TP)."""
     df = _df()
-    method = request.args.get("method", "pearson")
-    if method not in _CORR_METHODS:
-        raise ApiError(f"Méthode inconnue : {method!r} (choix : {sorted(_CORR_METHODS)}).")
     if len(ex.numeric_columns(df)) < 2:
         raise ApiError("Il faut au moins 2 colonnes numériques pour une corrélation.")
-    return jsonify(matrix=ex.correlation_matrix(df, method),
-                   top=ex.top_correlations(df, k=_int_arg("k", 10, 1, 100), method=method),
-                   figure=ex.correlation_heatmap(df, method))
+    return jsonify(matrix=ex.correlation_matrix(df),
+                   top=ex.top_correlations(df, k=_int_arg("k", 10, 1, 100)),
+                   figure=ex.correlation_heatmap(df))
