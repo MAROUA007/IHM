@@ -7,15 +7,40 @@ function renderLog() {
   state.log.forEach((l) => l.btn && document.getElementById(l.btn)?.closest('.step')?.classList.add('done'));
 }
 
+const POST_SPLIT = ['missing', 'outliers', 'encoding', 'normalization'];
+const num = (v) => (typeof v === 'number' ? v.toLocaleString('fr-FR', { maximumFractionDigits: 2 }) : v);
+
 async function step(btn, name, label, params = {}) {
   const res = await API.preprocess(name, params);
-  if (name === 'split') { state.split = true; state.splitInfo = { n_train: res.n_train, n_test: res.n_test }; }
-  state.log.push({ label, msg: res.message || 'Fait.', btn: btn.id });
+  if (name === 'split') {
+    state.split = true; state.splitInfo = { n_train: res.n_train, n_test: res.n_test };
+    state.log = state.log.filter((l) => !l.post);
+  }
+  if (POST_SPLIT.includes(name) || name === 'split') state.trained = {};
+  state.log.push({ label, msg: res.message || 'Fait.', btn: btn.id, post: POST_SPLIT.includes(name) });
   applyInfo(res);
   renderLog();
   toast(`${label}. ${res.message || ''}`);
   return res;
 }
+
+$('#btn-numtext').addEventListener('click', () => run(async () => {
+  const { columns } = await API.numericText();
+  $('#numtext-result').innerHTML = columns.length
+    ? `<div class="table-wrap detect"><table><thead><tr><th></th><th>Attribut</th><th>Lu comme nombre</th><th>Exemples</th><th>Non convertibles (deviendront manquants)</th></tr></thead><tbody>
+      ${columns.map((c) => `<tr><td><input type="checkbox" class="numtext" value="${esc(c.column)}" checked></td>
+        <td><strong>${esc(c.column)}</strong></td><td class="num">${num(c.percent_numeric)} %</td>
+        <td class="ex">${c.examples.map((x) => `${esc(x.before)} → ${esc(num(x.after))}`).join('<br>') || '—'}</td>
+        <td class="${c.n_invalid ? 'warn' : ''}">${c.n_invalid ? `${c.n_invalid} : ${c.invalid_examples.map((v) => `« ${esc(v)} »`).join(', ')}` : 'aucun'}</td></tr>`).join('')}
+      </tbody></table></div><button class="btn primary" id="btn-numtext-apply">Convertir les attributs cochés</button>`
+    : '<p class="inline-note">Aucun attribut texte qui soit en fait numérique.</p>';
+  $('#btn-numtext-apply')?.addEventListener('click', (e) => run(async () => {
+    const cols = $$('.numtext:checked').map((c) => c.value);
+    if (!cols.length) throw new Error('Cochez au moins un attribut.');
+    await step(e.target, 'numeric_text', 'Nombres en texte convertis', { columns: cols });
+    $('#numtext-result').innerHTML = '';
+  }));
+}));
 
 $('#btn-types').addEventListener('click', (e) => run(async () => {
   const res = await step(e.target, 'types', 'Types optimisés');
@@ -78,8 +103,13 @@ function updateSplitPreview() {
 }
 $('#split-ratio').addEventListener('input', updateSplitPreview);
 $('#btn-split').addEventListener('click', (e) => run(async () => {
-  if (!state.target) throw new Error('Définissez d\'abord la colonne cible, à l\'étape Importer.');
-  state.trained = {};
+  const t = $('#split-target').value;
+  if (!t) throw new Error('Choisissez la colonne à prédire.');
+  if (t !== state.target) {
+    const res = await API.setTarget(t);
+    state.target = t;
+    applyInfo(res);
+  }
   await step(e.target, 'split', 'Jeu coupé en train et test', {
     train_ratio: +$('#split-ratio').value / 100,
     random_state: +$('#split-seed').value,
@@ -90,13 +120,44 @@ $('#btn-split').addEventListener('click', (e) => run(async () => {
 $('#btn-missing').addEventListener('click', (e) => run(() => step(e.target, 'missing', 'Valeurs manquantes complétées', {
   numeric_strategy: $('#miss-num').value, categorical_strategy: $('#miss-cat').value,
 })));
-$('#btn-outliers').addEventListener('click', (e) => run(() => step(e.target, 'outliers', 'Outliers traités', {
-  method: $('#out-method').value, factor: +$('#out-factor').value,
-  columns: $$('#out-cols option:checked').map((o) => o.value),
-})));
+$('#btn-outliers').addEventListener('click', (e) => run(async () => {
+  await step(e.target, 'outliers', 'Outliers traités', {
+    method: $('#out-method').value, factor: +$('#out-factor').value,
+    columns: $$('#out-cols option:checked').map((o) => o.value),
+    max_drop_percent: +$('#out-max-drop').value,
+  });
+  $('#out-preview').innerHTML = '';
+}));
+$('#btn-out-preview').addEventListener('click', () => run(async () => {
+  const r = await API.outliersPreview(+$('#out-factor').value, $$('#out-cols option:checked').map((o) => o.value));
+  const limit = +$('#out-max-drop').value;
+  $('#out-preview').innerHTML = r.columns.length
+    ? `<p class="inline-note"><strong>${r.rows_with_outliers} ligne(s)</strong> du train ont au moins un outlier, soit ${num(r.percent_rows)} %.
+        ${r.percent_rows > limit ? `<span class="warn">Les supprimer dépasserait la limite de ${limit} % : préférez « ramener aux bornes ».</span>` : ''}</p>
+      <table><thead><tr><th>Attribut</th><th>Q1</th><th>Q3</th><th>Borne basse</th><th>Borne haute</th><th>Train</th><th>Test</th><th>Valeurs hors bornes (train)</th></tr></thead><tbody>
+      ${r.columns.map((c) => `<tr><td><strong>${esc(c.column)}</strong></td>${[c.q1, c.q3, c.low, c.high].map((v) => `<td class="num">${num(v)}</td>`).join('')}
+        <td class="num">${c.n_train} (${num(c.percent_train)} %)</td><td class="num">${c.n_test ?? '—'}</td>
+        <td class="ex">${c.examples.map(num).join(', ') || '—'}</td></tr>`).join('')}
+      </tbody></table>`
+    : '<p class="inline-note">Aucun attribut numérique.</p>';
+}));
+
+function postCols(kind) {
+  const cols = state.split && state.post ? state.post[kind] : state[kind];
+  return (cols || []).filter((c) => c !== state.target);
+}
+
+function renderMissingInfo() {
+  const p = state.post;
+  $('#miss-info').textContent = state.split && p
+    ? (p.missing_train + p.missing_test
+      ? `Encore ${p.missing_train} valeur(s) manquante(s) dans le train et ${p.missing_test} dans le test (${p.missing_columns.join(', ')}).`
+      : 'Plus aucune valeur manquante dans le train ni dans le test.')
+    : '';
+}
 
 function renderEncodingTable() {
-  const cats = state.categorical.filter((c) => c !== state.target);
+  const cats = postCols('categorical');
   $('#enc-table').innerHTML = cats.length
     ? `<table><thead><tr><th>Attribut catégoriel</th><th>Encodage</th></tr></thead><tbody>
       ${cats.map((c) => `<tr><td>${esc(c)}</td><td><select class="enc-sel" data-col="${esc(c)}">
@@ -114,10 +175,10 @@ $('#btn-norm').addEventListener('click', (e) => run(() => step(e.target, 'normal
 $('#btn-reset').addEventListener('click', () => run(async () => {
   if (!confirm('Revenir au fichier importé ? Tous les traitements seront annulés.')) return;
   const res = await API.preprocess('reset');
-  Object.assign(state, { split: false, splitInfo: null, trained: {}, log: [] });
+  Object.assign(state, { split: false, splitInfo: null, post: null, trained: {}, log: [] });
   applyInfo(res);
   renderLog();
-  ['#types-result', '#suggest-list', '#std-table'].forEach((s) => ($(s).innerHTML = ''));
+  ['#types-result', '#suggest-list', '#std-table', '#numtext-result', '#out-preview'].forEach((s) => ($(s).innerHTML = ''));
   $('#std-actions').hidden = true;
   toast('Traitements annulés. Le jeu est revenu à son état importé.');
 }));
@@ -126,8 +187,15 @@ PAGE.refresh = () => {
   const feat = (arr) => arr.filter((c) => c !== state.target);
   fillSelect($('#drop-manual'), feat(state.columns));
   fillSelect($('#std-col'), state.categorical);
-  fillSelect($('#out-cols'), feat(state.numeric));
+  fillSelect($('#out-cols'), postCols('numeric'));
+  fillSelect($('#split-target'), state.columns, { placeholder: 'choisir une colonne' });
+  $('#split-target').value = state.target || '';
   renderEncodingTable();
+  renderMissingInfo();
+};
+PAGE.onOverview = (o) => {
+  $('#dup-count').textContent = o.duplicates.count ? `${o.duplicates.count} copie(s)` : 'aucun';
+  renderDuplicates($('#dup-preview'), o.duplicates);
 };
 PAGE.init = () => {
   renderLog();

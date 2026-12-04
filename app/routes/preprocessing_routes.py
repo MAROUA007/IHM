@@ -6,6 +6,7 @@ from flask import Blueprint, jsonify, render_template, request, send_file
 
 from app.core import exploration as ex
 from app.core.preprocessing import cleaning as cl
+from app.core.preprocessing import transform as tr
 from app.core.preprocessing.history import add_step
 from app.core.split import split_data
 from app.session_store import get_state, has_data
@@ -25,6 +26,30 @@ def index():
 def categories():
     try:
         return ok(**ex.category_counts(get_state()["df"], request.args.get("column")))
+    except ValueError as e:
+        return error(str(e))
+
+
+@bp.route("/numeric-text")
+@require_data
+def numeric_text():
+    """Colonnes texte qui sont en fait des nombres ('8888', (8888), "1 234,5")."""
+    state = get_state()
+    return ok(columns=cl.suggest_numeric_text(state["df"], target=state["target"]))
+
+
+@bp.route("/outliers/preview")
+@require_data
+def outliers_preview():
+    """Outliers de chaque attribut selon la règle du boxplot, bornes apprises sur le train."""
+    state = get_state()
+    columns = [c for c in (request.args.get("columns") or "").split(",") if c]
+    try:
+        factor = float(request.args.get("factor", tr.DEFAULT_IQR_FACTOR))
+        if state["X_train"] is None:
+            df = state["df"].drop(columns=[state["target"]]) if state["target"] else state["df"]
+            return ok(**tr.detect_outliers(df, None, columns, factor), split=False)
+        return ok(**tr.detect_outliers(state["X_train"], state["X_test"], columns, factor), split=True)
     except ValueError as e:
         return error(str(e))
 
@@ -68,6 +93,17 @@ def _save(state, df, info, **extra):
     state["df"] = df
     add_step(state, info["step"], info["params"])
     return ok(**df_info(df, message=info["summary"], **extra))
+
+
+def _numeric_text(state, p):
+    _before_split(state)
+    columns = p.get("columns") or []
+    if not columns:
+        raise ValueError("Aucun attribut sélectionné.")
+    if state["target"] in columns:
+        raise ValueError("La cible ne se convertit pas ici.")
+    df, info = cl.convert_numeric_text(state["df"], columns)
+    return _save(state, df, info)
 
 
 def _types(state, _p):
@@ -138,7 +174,8 @@ def _standardize(state, p):
 
 def _split(state, p):
     if not state["target"]:
-        raise ValueError("Définissez d'abord la colonne cible, à l'étape Importer.")
+        raise ValueError("Choisissez d'abord la colonne à prédire.")
+    no_target = int(state["df"][state["target"]].isna().sum())
     X_train, X_test, y_train, y_test = split_data(
         state["df"], state["target"],
         train_ratio=float(p.get("train_ratio", 0.8)),
@@ -150,8 +187,65 @@ def _split(state, p):
     state["history"] = [h for h in state["history"] if h.get("step") != "split" and not h.get("apply")]
     add_step(state, "split", p)
     n_train, n_test = len(X_train), len(X_test)
-    return ok(**df_info(state["df"], n_train=n_train, n_test=n_test,
-                        message=f"{n_train} lignes pour le train, {n_test} pour le test"))
+    message = f"{n_train} lignes pour le train, {n_test} pour le test"
+    if no_target:
+        message += f" ({no_target} ligne(s) sans cible écartée(s))"
+    return ok(**df_info(state["df"], n_train=n_train, n_test=n_test, message=message,
+                        post=_post_info(state)))
+
+
+# ---------------------------------------------------------------------------
+# Après la coupe : fit sur le train, appliqué au train et au test (transform.py)
+# ---------------------------------------------------------------------------
+def _post_info(state):
+    """Colonnes du train telles qu'elles sont maintenant (après encodage, etc.)."""
+    X_train, X_test = state["X_train"], state["X_test"]
+    encoded = set(state["transformers"].get("encoded", []))
+    miss_tr, miss_te = X_train.isna().sum(), X_test.isna().sum()
+    return {
+        "numeric": [c for c in tr.numeric_features(X_train) if c not in encoded],
+        "categorical": tr.categorical_features(X_train),
+        "missing_train": int(miss_tr.sum()), "missing_test": int(miss_te.sum()),
+        "missing_columns": [c for c in X_train.columns if miss_tr[c] or miss_te[c]],
+    }
+
+
+def _transform(state, fn, *args, after=None, **kwargs):
+    if state["X_train"] is None:
+        raise ValueError("Coupez d'abord le jeu en train et test (étape 5).")
+    X_train, X_test, y_train, info = fn(state["X_train"], state["X_test"], state["y_train"],
+                                        *args, **kwargs)
+    state.update(X_train=X_train, X_test=X_test, y_train=y_train, models={}, results={})
+    add_step(state, info["step"], info["params"], apply=info["apply"], fitted=info["fitted"])
+    if after:
+        after(info)
+    return ok(**df_info(state["df"], message=info["summary"], n_train=len(X_train),
+                        n_test=len(X_test), post=_post_info(state)))
+
+
+def _missing(state, p):
+    return _transform(state, tr.impute_missing,
+                      numeric_strategy=p.get("numeric_strategy", "median"),
+                      categorical_strategy=p.get("categorical_strategy", "mode"))
+
+
+def _outliers(state, p):
+    return _transform(state, tr.treat_outliers, method=p.get("method", "clip"),
+                      factor=float(p.get("factor", tr.DEFAULT_IQR_FACTOR)),
+                      columns=p.get("columns") or None,
+                      max_drop_percent=float(p.get("max_drop_percent", tr.DEFAULT_MAX_DROP_PERCENT)))
+
+
+def _encoding(state, p):
+    encodings = {c: m for c, m in (p.get("encodings") or {}).items() if c != state["target"]}
+    remember = (lambda info: state["transformers"].setdefault("encoded", [])
+                .extend(info["fitted"]["created"]))
+    return _transform(state, tr.encode, encodings, after=remember)
+
+
+def _normalization(state, p):
+    return _transform(state, tr.normalize, method=p.get("method", "zscore"),
+                      exclude=state["transformers"].get("encoded", []))
 
 
 def _reset(state, _p):
@@ -163,12 +257,17 @@ def _reset(state, _p):
 
 
 STEPS = {
+    "numeric_text": _numeric_text,
     "types": _types,
     "analyze": _analyze,
     "drop_attributes": _drop_attributes,
     "duplicates": _duplicates,
     "standardize": _standardize,
     "split": _split,
+    "missing": _missing,
+    "outliers": _outliers,
+    "encoding": _encoding,
+    "normalization": _normalization,
     "reset": _reset,
 }
 

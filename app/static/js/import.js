@@ -7,10 +7,25 @@ function selectFile(f) {
   selectedFile = f;
   $('#file-name').textContent = `${f.name}, ${(f.size / 1024).toFixed(1)} Ko`;
   $('#btn-upload').disabled = false;
+  $('#sheet-field').hidden = true;
+  $('#sheet-select').innerHTML = '';
+  if (ext === 'xlsx' || ext === 'xls') loadSheets(f);
+}
+
+async function loadSheets(f) {
+  await run(async () => {
+    const { sheets = [] } = await API.sheets(f);
+    if (f !== selectedFile) return;
+    fillSelect($('#sheet-select'), sheets);
+    $('#sheet-field').hidden = sheets.length < 2;
+  });
 }
 dz.addEventListener('click', () => fileInput.click());
 dz.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileInput.click(); } });
-fileInput.addEventListener('change', () => fileInput.files[0] && selectFile(fileInput.files[0]));
+fileInput.addEventListener('change', () => {
+  if (fileInput.files[0]) selectFile(fileInput.files[0]);
+  fileInput.value = '';
+});
 dz.addEventListener('dragover', (e) => { e.preventDefault(); dz.classList.add('over'); });
 dz.addEventListener('dragleave', () => dz.classList.remove('over'));
 dz.addEventListener('drop', (e) => {
@@ -22,13 +37,15 @@ function readOptions() {
   return {
     sep: 'auto', decimal: '.', encoding: 'utf-8',
     na_values: '?, NA, N/A, null, -', header: 'true',
+    sheet: $('#sheet-select').value || '',
   };
 }
 
 $('#btn-upload').addEventListener('click', () => run(async () => {
   const res = await API.upload(selectedFile, readOptions());
-  resetState({ loaded: true, file: res.filename });
+  resetState({ loaded: true, file: res.filename + (res.sheet ? ` (feuille ${res.sheet})` : '') });
   $('#fp-bars').innerHTML = '';
+  $('#target-select').value = '';
   applyInfo(res);
   $('#import-result').hidden = false;
   $('#target-warn').hidden = true;
@@ -68,7 +85,7 @@ $('#btn-target').addEventListener('click', () => run(async () => {
 
 PAGE.refresh = () => {
   fillSelect($('#target-select'), state.columns, { placeholder: 'choisir une colonne' });
-  if (state.target) $('#target-select').value = state.target;
+  $('#target-select').value = state.target || '';
   labelTargetOptions();
 };
 PAGE.onOverview = labelTargetOptions;

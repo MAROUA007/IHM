@@ -3,7 +3,7 @@ from flask import Blueprint, jsonify, render_template, request
 from app.core import exploration
 from app.core import exploration as ex
 from app.session_store import get_state, has_data
-from app.utils import df_info, error, fig_to_base64, ok, require_data
+from app.utils import df_info, error, ok, require_data
 
 bp = Blueprint("visualisation", __name__, url_prefix="/visualisation")
 
@@ -21,24 +21,24 @@ def overview():
     return ok(**df_info(df), **exploration.overview(df))
 
 
-PLOTS = {
-    "hist": lambda df, col: exploration.plot_hist(df, col, request.args.get("bins", 10, type=int)),
-    "catdist": exploration.plot_catdist,
-    "box": exploration.plot_box,
-}
-
-
-@bp.route("/plot")
+@bp.route("/distribution")
 @require_data
-def plot():
-    kind, column = request.args.get("type"), request.args.get("column")
-    if kind not in PLOTS:
-        return error("Type de graphique inconnu.")
+def distribution():
+    """Histogramme (numérique) ou effectifs (catégoriel), tracés par Chart.js."""
     try:
-        fig = PLOTS[kind](get_state()["df"], column)
+        bins = request.args.get("bins", type=int)
+        return ok(**exploration.distribution(get_state()["df"], request.args.get("column"), bins))
     except ValueError as e:
         return error(str(e))
-    return ok(image=fig_to_base64(fig))
+
+
+@bp.route("/box")
+@require_data
+def box():
+    try:
+        return ok(**exploration.box_data(get_state()["df"], request.args.get("column")))
+    except ValueError as e:
+        return error(str(e))
 
 
 @bp.route("/correlation")

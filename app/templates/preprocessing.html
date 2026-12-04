@@ -21,14 +21,18 @@
   <div class="grid-prep">
     <div class="steps">
 
-      <div class="card step">
-        <div class="step-head"><span class="step-num">1</span><h3>Optimiser les types</h3></div>
-        <p class="muted small">Réduit la mémoire : entiers et réels plus compacts, texte converti en catégories.</p>
+      <div class="card step before-split">
+        <div class="step-head"><span class="step-num">1</span><h3>Corriger et optimiser les types</h3></div>
+        <p class="muted small">Des nombres écrits en texte, par exemple « '8888' », « (120) » ou « 1 234,5 », sont lus comme du texte : on les repère et on les convertit en nombres.</p>
+        <button class="btn" id="btn-numtext">Repérer les nombres écrits en texte</button>
+        <div id="numtext-result"></div>
+        <div class="sep"></div>
+        <p class="muted small">Réduit ensuite la mémoire : entiers et réels plus compacts, texte converti en catégories. Valable dans l'application : un CSV ne garde pas les types, ils sont redevinés à sa lecture.</p>
         <button class="btn primary" id="btn-types">Optimiser les types</button>
         <div id="types-result"></div>
       </div>
 
-      <div class="card step">
+      <div class="card step before-split">
         <div class="step-head"><span class="step-num">2</span><h3>Retirer les attributs inutiles</h3></div>
         <div class="fields-3">
           <label>Quasi vide au-delà de (% manquants)<input type="number" id="th-empty" value="50" min="0" max="100"></label>
@@ -43,9 +47,10 @@
         <button class="btn danger" id="btn-drop">Retirer les attributs cochés</button>
       </div>
 
-      <div class="card step">
-        <div class="step-head"><span class="step-num">3</span><h3>Supprimer les doublons</h3></div>
-        <p class="muted small">À garder s'ils ont un sens, par exemple deux clients au profil identique.</p>
+      <div class="card step before-split">
+        <div class="step-head"><span class="step-num">3</span><h3>Supprimer les doublons</h3><span class="chip" id="dup-count"></span></div>
+        <p class="muted small">À garder s'ils ont un sens, par exemple deux clients au profil identique. Les lignes identiques sont regroupées ci-dessous ; la copie marquée est celle qui partira si l'on garde la première occurrence.</p>
+        <div class="table-wrap dup-preview" id="dup-preview"></div>
         <div class="controls">
           <label>Garder
             <select id="dup-keep"><option value="first">la première occurrence</option><option value="last">la dernière occurrence</option></select>
@@ -54,9 +59,9 @@
         </div>
       </div>
 
-      <div class="card step">
+      <div class="card step before-split">
         <div class="step-head"><span class="step-num">4</span><h3>Corriger les fautes de frappe</h3></div>
-        <p class="muted small">Réécrivez une modalité pour la fusionner avec une autre, par exemple « Algr » en « Alger ».</p>
+        <p class="muted small">Réécrivez une modalité pour la fusionner avec une autre, par exemple « Algr » en « Alger ». La colonne à prédire peut aussi être corrigée ici, avant la coupe.</p>
         <div class="controls">
           <label>Attribut catégoriel <select id="std-col"></select></label>
           <button class="btn" id="btn-std-load">Afficher les modalités</button>
@@ -73,6 +78,7 @@
           <input type="range" id="split-ratio" min="70" max="80" value="80" aria-label="Part du train">
         </div>
         <div class="controls">
+          <label>Colonne à prédire <select id="split-target"></select></label>
           <label>Graine aléatoire <input type="number" id="split-seed" value="42"></label>
           <label class="check"><input type="checkbox" id="split-stratify" checked> Garder les proportions des classes</label>
           <button class="btn primary" id="btn-split">Couper le jeu</button>
@@ -93,12 +99,14 @@
             <select id="miss-cat"><option value="mode">mode</option><option value="drop">supprimer les lignes</option></select>
           </label>
         </div>
+        <p class="muted small">« Supprimer les lignes » ne touche que le train : le test garde toutes ses lignes et ses trous sont complétés avec la médiane ou le mode du train.</p>
+        <p class="inline-note" id="miss-info"></p>
         <button class="btn primary" id="btn-missing">Compléter</button>
       </div>
 
       <div class="card step needs-split">
         <div class="step-head"><span class="step-num">7</span><h3>Traiter les outliers</h3></div>
-        <p class="muted small">Une valeur réelle reste. Une erreur est ramenée aux bornes Q1 − k·IQR et Q3 + k·IQR. Supprimer la ligne coûte des données sur un petit jeu.</p>
+        <p class="muted small">Même règle que le boxplot : hors de Q1 − k·IQR et Q3 + k·IQR, bornes calculées sur le train. Une valeur réelle reste ; une erreur est ramenée aux bornes. La suppression ne touche que le train et est refusée au-delà de la limite.</p>
         <div class="fields-3">
           <label>Action
             <select id="out-method">
@@ -108,11 +116,16 @@
             </select>
           </label>
           <label>Coefficient k <input type="number" id="out-factor" value="1.5" step="0.1" min="0.5"></label>
+          <label>Supprimer au plus (% du train) <input type="number" id="out-max-drop" value="5" min="0" max="50" step="1"></label>
           <label>Attributs (aucun = tous)
             <select id="out-cols" multiple size="4"></select>
           </label>
         </div>
-        <button class="btn primary" id="btn-outliers">Traiter les outliers</button>
+        <div class="controls">
+          <button class="btn" id="btn-out-preview">Repérer les outliers</button>
+          <button class="btn primary" id="btn-outliers">Traiter les outliers</button>
+        </div>
+        <div class="table-wrap detect" id="out-preview"></div>
       </div>
 
       <div class="card step needs-split">

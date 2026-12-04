@@ -194,7 +194,7 @@ table.cmp th:first-child, table.cmp td:first-child { text-align: left; }
 .stat .v { display: block; font-size: 38px; font-weight: 500; letter-spacing: -0.04em; line-height: 1.1; }
 .stat .l { font-size: 13px; color: var(--muted); }
 .stat.alert .v { color: var(--black); }
-.stat.alert .v::after { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--sky); margin-left: 8px; vertical-align: middle; }
+.stat .pct { display: inline-block; margin-left: 8px; font-size: 12px; font-weight: 500; letter-spacing: 0; line-height: 1; color: var(--black); background: #eaf5fe; border-radius: 20px; padding: 4px 8px; vertical-align: middle; }
 
 .inner-head { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 18px; }
 .legend { list-style: none; display: flex; gap: 18px; margin: 0; padding: 0; font-size: 13px; color: var(--muted); }
@@ -267,11 +267,12 @@ table.corr { border-collapse: separate; border-spacing: 4px; }
 .step.locked .step-head::after { content: "Après la coupe (étape 5)"; margin-left: auto; font-size: 12px; color: var(--muted); background: var(--inner); padding: 4px 10px; border-radius: 20px; }
 
 .step-cut { background: var(--black); color: #fff; }
-.step-cut .step-num { background: #fff; color: var(--navy); }
+.step-cut .step-num { background: #fff; color: var(--black); }
+.step-cut select { background: #1c1c1c; color: #fff; }
 .step-cut label { color: #cfcfcf; }
 .step-cut input[type=number] { background: #1c1c1c; color: #fff; }
 .step-cut input[type=checkbox] { accent-color: var(--blue); }
-.step-cut .btn.primary { background: #fff; color: var(--navy); border-color: #fff; }
+.step-cut .btn.primary { background: #fff; color: var(--black); border-color: #fff; font-weight: 600; }
 .step-cut .btn.primary:hover { background: #e6e6e6; }
 .step-cut .ticks i { background: #2c2c2c; }
 .step-cut .ticks i.on { background: var(--blue); }
@@ -388,3 +389,41 @@ a.logo { text-decoration: none; }
 }
 
 .head-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
+
+/* Étapes faites avant la coupe : figées une fois le jeu coupé */
+.step.frozen > *:not(.step-head) { opacity: .4; pointer-events: none; }
+.step.frozen .step-head::after { content: "Avant la coupe : « Tout annuler » pour y revenir"; margin-left: auto; font-size: 12px; color: var(--muted); background: var(--inner); padding: 4px 10px; border-radius: 20px; }
+
+/* Distribution (Chart.js) et boxplot */
+.chart-box { position: relative; height: 340px; margin-top: 16px; }
+.chart-note { margin: 10px 0 0; font-size: 13px; color: var(--muted); }
+.box-svg { width: 100%; max-width: 860px; height: auto; margin: 16px auto 0; display: block; }
+.box-svg text { font: 12px "Inter", sans-serif; fill: var(--muted); }
+.box-svg .lbl { fill: var(--text); }
+
+/* Lignes en double : la copie (celle que l'on supprimerait) est marquée */
+tr.dup-copy td { background: #eaf5fe; }
+tr.dup-copy td:first-child::after { content: "copie"; margin-left: 6px; font-size: 11px; color: var(--black); background: var(--sky); padding: 1px 6px; border-radius: 10px; }
+.dup-preview { margin: 14px 0 18px; max-height: 280px; overflow: auto; }
+
+/* Résultats de détection (nombres en texte, outliers) */
+.detect { margin-top: 14px; }
+.detect td .ex { color: var(--muted); font-size: 12.5px; }
+.detect .warn { color: #b3261e; }
+.inline-note { font-size: 13px; color: var(--muted); margin: 10px 0 0; }
+.col-picker { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 14px; }
+.col-picker .pick { flex-direction: row; align-items: center; gap: 0; cursor: pointer; }
+.col-picker .pick input { position: absolute; opacity: 0; pointer-events: none; }
+.col-picker .pick span { font-size: 13px; padding: 7px 13px; border-radius: 20px; background: var(--inner); color: #444; border: 1px solid transparent; transition: background .15s, color .15s; }
+.col-picker .pick:hover span { border-color: var(--line); }
+.col-picker .pick input:checked + span { background: var(--blue); color: #fff; }
+.col-picker .pick input:focus-visible + span { outline: 2px solid var(--black); outline-offset: 2px; }
+.box-list { display: flex; flex-direction: column; }
+.box-item { padding: 18px 0; border-bottom: 1px solid #f1f1f1; }
+.box-item:last-of-type { border-bottom: 0; }
+.box-item-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.box-item-head h4 { margin: 0; font-size: 15px; font-weight: 600; }
+.box-item-head .warn { color: #b3261e; }
+.box-item .box-svg { margin-top: 4px; }
+.box-item details summary { cursor: pointer; font-size: 13px; color: var(--blue); margin-top: 6px; }
+#toasts { bottom: 88px; }

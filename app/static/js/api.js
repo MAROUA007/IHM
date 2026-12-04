@@ -29,11 +29,20 @@ const API = {
   },
   setTarget: (target)          => request('POST', '/import/target', { target }),
   overview:  ()                => request('GET',  '/visualisation/overview'),
-  plot:      (type, column, bins = 10) =>
-    request('GET', `/visualisation/plot?type=${type}&column=${encodeURIComponent(column)}&bins=${bins}`),
+  sheets(file) {
+    const fd = new FormData();
+    fd.append('file', file);
+    return request('POST', '/import/sheets', fd, true);
+  },
+  distribution: (column, bins = '') =>
+    request('GET', `/visualisation/distribution?column=${encodeURIComponent(column)}${bins ? `&bins=${bins}` : ''}`),
+  box:         (column)        => request('GET',  `/visualisation/box?column=${encodeURIComponent(column)}`),
   correlation: (method)        => request('GET',  `/visualisation/correlation?method=${method}`),
   categories:  (column)        => request('GET',  `/preprocessing/categories?column=${encodeURIComponent(column)}`),
   preprocess:  (step, params = {}) => request('POST', `/preprocessing/${step}`, params),
+  numericText: ()              => request('GET',  '/preprocessing/numeric-text'),
+  outliersPreview: (factor, columns = []) =>
+    request('GET', `/preprocessing/outliers/preview?factor=${factor}&columns=${columns.map(encodeURIComponent).join(',')}`),
   kCurve:      (params)        => request('POST', '/classification/k-curve', params),
   train:       (model, params) => request('POST', '/classification/train', { model, params }),
   schema:      ()              => request('GET',  '/prediction/schema'),
@@ -64,12 +73,12 @@ const MockServer = (() => {
   const clone = (o) => JSON.parse(JSON.stringify(o));
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-  let data = [], original = [], target = null, split = false, trainRatio = 0.8;
+  let data = [], original = [], target = null, split = false, trainRatio = 0.8, encoded = false;
 
   const STORE_KEY = 'dm-mock-server';
   function save() {
     try {
-      sessionStorage.setItem(STORE_KEY, JSON.stringify({ data, original, target, split, trainRatio, seed }));
+      sessionStorage.setItem(STORE_KEY, JSON.stringify({ data, original, target, split, trainRatio, seed, encoded }));
       return true;
     } catch (e) {
       console.warn('Mode démo : impossible de sauvegarder le dataset dans sessionStorage.', e);
@@ -79,7 +88,7 @@ const MockServer = (() => {
   function load() {
     try {
       const s = JSON.parse(sessionStorage.getItem(STORE_KEY) || 'null');
-      if (s) ({ data, original, target, split, trainRatio, seed } = s);
+      if (s) ({ data, original, target, split, trainRatio, seed, encoded = false } = s);
     } catch (e) { console.warn('Mode démo : sauvegarde illisible, ignorée.', e); }
   }
   load();
@@ -236,32 +245,21 @@ const MockServer = (() => {
   const needData = () => { if (!data.length) throw new Error('Aucun dataset chargé.'); };
 
   const uri = (svg) => 'data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(svg)));
-  function svgBars(labels, values, title) {
-    const W = 640, H = 320, P = 40, max = Math.max(...values, 1), bw = (W - 2 * P) / labels.length;
-    const bars = values.map((v, i) => {
-      const h = (v / max) * (H - 2 * P - 20);
-      return `<rect x="${P + i * bw + 3}" y="${H - P - h}" width="${bw - 6}" height="${h}" fill="#2f6fdf" rx="8"/>
-              <text x="${P + i * bw + bw / 2}" y="${H - P + 14}" font-size="10" text-anchor="middle" fill="#7a7a7a">${labels[i]}</text>
-              <text x="${P + i * bw + bw / 2}" y="${H - P - h - 4}" font-size="10" text-anchor="middle" fill="#111111">${v}</text>`;
-    }).join('');
-    return uri(`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" font-family="Inter, sans-serif">
-      <rect width="100%" height="100%" fill="#fff"/><text x="${W / 2}" y="22" text-anchor="middle" font-size="14" font-weight="bold">${title}</text>
-      <line x1="${P}" y1="${H - P}" x2="${W - P}" y2="${H - P}" stroke="#ccc"/>${bars}</svg>`);
+  function boxStats(c, k = 1.5) {
+    const v = nonNull(c), q1 = quantile(v, .25), q3 = quantile(v, .75), iqr = q3 - q1;
+    return { q1, q3, iqr, low: q1 - k * iqr, high: q3 + k * iqr };
   }
-  function svgBox(c) {
-    const v = nonNull(c), q1 = quantile(v, .25), q2 = quantile(v, .5), q3 = quantile(v, .75), iqr = q3 - q1;
-    const lo = Math.max(Math.min(...v), q1 - 1.5 * iqr), hi = Math.min(Math.max(...v), q3 + 1.5 * iqr);
-    const out = v.filter((x) => x < lo || x > hi), mn = Math.min(...v), mx = Math.max(...v);
-    const X = (x) => 60 + ((x - mn) / (mx - mn || 1)) * 520;
-    return uri(`<svg xmlns="http://www.w3.org/2000/svg" width="640" height="220" font-family="Inter, sans-serif">
-      <rect width="100%" height="100%" fill="#fff"/><text x="320" y="24" text-anchor="middle" font-size="14" font-weight="bold">Boxplot de ${c}</text>
-      <line x1="${X(lo)}" y1="110" x2="${X(q1)}" y2="110" stroke="#111111"/><line x1="${X(q3)}" y1="110" x2="${X(hi)}" y2="110" stroke="#111111"/>
-      <rect x="${X(q1)}" y="80" width="${X(q3) - X(q1)}" height="60" fill="#f3f3f3" stroke="#2f6fdf" stroke-width="2"/>
-      <line x1="${X(q2)}" y1="80" x2="${X(q2)}" y2="140" stroke="#0d2147" stroke-width="2"/>
-      ${out.map((o) => `<circle cx="${X(o)}" cy="110" r="4" fill="none" stroke="#0d2147"/>`).join('')}
-      <text x="60" y="180" font-size="11" fill="#7a7a7a">min ${round(mn)}</text><text x="580" y="180" font-size="11" text-anchor="end" fill="#7a7a7a">max ${round(mx)}</text>
-      <text x="320" y="200" font-size="11" text-anchor="middle" fill="#7a7a7a">${out.length} outlier(s), Q1 ${round(q1)}, médiane ${round(q2)}, Q3 ${round(q3)}</text></svg>`);
-  }
+  const cleanNumber = (v) => {
+    let t = String(v).replace(/^[\s'"`«»(\[{]+|[\s'"`«»)\]}]+$/g, '').replace(/\s+/g, '').replace(/%$/, '');
+    if (/^[+-]?\d{1,3}(,\d{3})+(\.\d+)?$/.test(t)) t = t.replace(/,/g, '');
+    else if (/^[+-]?\d+,\d+$/.test(t)) t = t.replace(',', '.');
+    return t !== '' && !Number.isNaN(Number(t)) ? Number(t) : null;
+  };
+  const postInfo = () => ({
+    numeric: numCols().filter((c) => c !== target),
+    categorical: encoded ? [] : catCols().filter((c) => c !== target),
+    missing_train: 0, missing_test: 0, missing_columns: [],
+  });
   function svgRoc(auc) {
     const pts = []; for (let i = 0; i <= 20; i++) { const x = i / 20; pts.push([x, Math.pow(x, (1 - auc) / auc)]); }
     const P = (p) => `${50 + p[0] * 300},${330 - p[1] * 300}`;
@@ -307,6 +305,8 @@ const MockServer = (() => {
   }
 
   const routes = {
+    'POST /import/sheets': () => ({ sheets: [] }),
+
     'POST /import/upload': async (b) => {
       let name;
       if (b.get('example')) { data = generate(); name = 'clients_exemple.csv'; }
@@ -320,12 +320,13 @@ const MockServer = (() => {
         if (data.length < 2) throw new Error('Le fichier contient moins de deux lignes de données.');
         name = f.name;
       }
-      original = clone(data); target = null; split = false;
+      original = clone(data); target = null; split = false; encoded = false;
       return info({ filename: name, message: 'Fichier importé' });
     },
 
     'POST /import/target': (b) => {
       needData();
+      if (split && b.target !== target) throw new Error(`Le jeu est déjà coupé avec la cible « ${target} ». Cliquez sur « Tout annuler » (Prétraiter) pour en changer.`);
       if (!cols().includes(b.target)) throw new Error('Colonne cible inconnue.');
       const nCls = new Set(nonNull(b.target)).size;
       if (nCls > 50) throw new Error(`« ${b.target} » a ${nCls} valeurs distinctes : c'est une valeur continue, pas une classe. Choisissez une autre cible.`);
@@ -337,6 +338,9 @@ const MockServer = (() => {
     'GET /visualisation/overview': () => {
       needData();
       const c = cols(), dups = dupIdx();
+      const groups = {};
+      data.forEach((r, i) => (groups[JSON.stringify(r)] ||= []).push(i));
+      const involved = Object.values(groups).filter((g) => g.length > 1).flat();
       return info({
         head: { columns: c, rows: data.slice(0, 5).map((r) => c.map((k) => r[k])) },
         dtypes: c.map((k) => ({
@@ -344,7 +348,11 @@ const MockServer = (() => {
           dtype: isNum(k) ? (nonNull(k).every(Number.isInteger) ? 'int64' : 'float64') : 'object',
           non_null: nonNull(k).length, unique: new Set(nonNull(k)).size,
         })),
-        duplicates: { count: dups.length, columns: c, rows: dups.map((i) => c.map((k) => data[i][k])) },
+        duplicates: {
+          count: dups.length, involved: involved.length, columns: ['ligne', ...c],
+          rows: involved.map((i) => [i + 1, ...c.map((k) => data[i][k])]),
+          is_copy: involved.map((i, j) => j > 0 && JSON.stringify(data[i]) === JSON.stringify(data[involved[j - 1]])),
+        },
         missing: c.map((k) => {
           const n = data.length - nonNull(k).length;
           return { column: k, count: n, percent: round((n / data.length) * 100, 1) };
@@ -357,19 +365,61 @@ const MockServer = (() => {
       });
     },
 
-    'GET /visualisation/plot': (_, q) => {
+    'GET /visualisation/distribution': (_, q) => {
       needData();
-      if (q.type === 'hist') {
-        const v = nonNull(q.column), mn = Math.min(...v), mx = Math.max(...v), k = +q.bins || 10, w = (mx - mn) / k || 1;
-        const bins = Array(k).fill(0); v.forEach((x) => bins[Math.min(k - 1, Math.floor((x - mn) / w))]++);
-        return { image: svgBars(bins.map((_, i) => round(mn + i * w, 0)), bins, `Histogramme de ${q.column}`) };
+      const missing = data.length - nonNull(q.column).length;
+      if (isNum(q.column)) {
+        const v = nonNull(q.column), mn = Math.min(...v), mx = Math.max(...v);
+        const k = +q.bins || Math.max(2, Math.ceil(Math.log2(v.length) + 1)), w = (mx - mn) / k || 1;
+        const counts = Array(k).fill(0); v.forEach((x) => counts[Math.min(k - 1, Math.floor((x - mn) / w))]++);
+        return { column: q.column, kind: 'numeric', edges: Array.from({ length: k + 1 }, (_, i) => mn + i * w),
+                 counts, n: v.length, missing, auto: !q.bins };
       }
-      if (q.type === 'catdist') {
-        const c = counts(q.column);
-        return { image: svgBars(c.map((x) => x.value), c.map((x) => x.count), `Distribution de ${q.column}`) };
-      }
-      if (q.type === 'box') return { image: svgBox(q.column) };
-      throw new Error('Type de graphique inconnu.');
+      const c = counts(q.column);
+      return { column: q.column, kind: 'categorical', labels: c.map((x) => x.value), counts: c.map((x) => x.count),
+               n: nonNull(q.column).length, missing, distinct: c.length };
+    },
+
+    'GET /visualisation/box': (_, q) => {
+      needData();
+      if (!isNum(q.column)) throw new Error(`« ${q.column} » n'est pas numérique.`);
+      const v = nonNull(q.column), b = boxStats(q.column), inside = v.filter((x) => x >= b.low && x <= b.high);
+      const outliers = data.map((r, i) => ({ row: i + 1, value: r[q.column] }))
+        .filter((o) => !isNull(o.value) && (o.value < b.low || o.value > b.high)).sort((x, y) => x.value - y.value);
+      return { column: q.column, factor: 1.5, n: v.length, min: Math.min(...v), max: Math.max(...v),
+               median: quantile(v, .5), ...b, whisker_low: Math.min(...inside), whisker_high: Math.max(...inside), outliers };
+    },
+
+    'GET /preprocessing/numeric-text': () => {
+      needData();
+      const out = [];
+      catCols().filter((c) => c !== target).forEach((c) => {
+        const raw = nonNull(c), parsed = raw.map(cleanNumber), okN = parsed.filter((v) => v !== null).length;
+        if (!raw.length || okN / raw.length < 0.8) return;
+        out.push({
+          column: c, percent_numeric: round((okN / raw.length) * 100, 1), n_invalid: raw.length - okN,
+          invalid_examples: [...new Set(raw.filter((_, i) => parsed[i] === null).map(String))].slice(0, 5),
+          examples: raw.map((v, i) => ({ before: String(v), after: parsed[i] }))
+            .filter((e) => e.after !== null && e.before !== String(e.after)).slice(0, 5),
+        });
+      });
+      return { columns: out };
+    },
+
+    'GET /preprocessing/outliers/preview': (_, q) => {
+      needData();
+      const k = +q.factor || 1.5, chosen = (q.columns || '').split(',').filter(Boolean);
+      const list = (chosen.length ? chosen : numCols().filter((c) => c !== target));
+      const nTrain = split ? Math.round(data.length * trainRatio) : data.length, rowsHit = new Set();
+      const columns = list.map((c) => {
+        const b = boxStats(c, k), hits = [];
+        data.forEach((r, i) => { if (!isNull(r[c]) && (r[c] < b.low || r[c] > b.high)) { hits.push(r[c]); rowsHit.add(i); } });
+        const inTrain = split ? Math.round(hits.length * trainRatio) : hits.length;
+        return { column: c, ...Object.fromEntries(Object.entries(b).map(([a, v]) => [a, round(v, 4)])),
+                 n_train: inTrain, percent_train: round((inTrain / nTrain) * 100, 1),
+                 n_test: split ? hits.length - inTrain : null, examples: hits.sort((x, y) => x - y).slice(0, 8) };
+      });
+      return { factor: k, columns, rows_with_outliers: rowsHit.size, percent_rows: round((rowsHit.size / data.length) * 100, 1), split };
     },
 
     'GET /visualisation/correlation': () => {
@@ -386,6 +436,18 @@ const MockServer = (() => {
         throw new Error("Effectuez d'abord la séparation train / test.");
 
       switch (step) {
+        case 'numeric_text': {
+          if (split) throw new Error('Le nettoyage se fait avant la coupe train / test. Cliquez sur « Tout annuler » pour le refaire.');
+          if (!b.columns?.length) throw new Error('Aucun attribut sélectionné.');
+          let lost = 0;
+          data.forEach((r) => b.columns.forEach((c) => {
+            if (isNull(r[c])) return;
+            const v = cleanNumber(r[c]); if (v === null) lost++;
+            r[c] = v;
+          }));
+          return info({ message: `${b.columns.length} colonne(s) converties en nombres${lost ? `, ${lost} valeur(s) devenue(s) manquante(s)` : ''}` });
+        }
+
         case 'types':
           return info({
             message: '42.3 Ko devenus 11.8 Ko',
@@ -440,7 +502,7 @@ const MockServer = (() => {
           if (!target) throw new Error("Définissez d'abord la colonne cible.");
           split = true; trainRatio = b.train_ratio;
           const nTrain = Math.round(data.length * trainRatio);
-          return info({ message: `${nTrain} lignes pour le train, ${data.length - nTrain} pour le test`, n_train: nTrain, n_test: data.length - nTrain });
+          return info({ message: `${nTrain} lignes pour le train, ${data.length - nTrain} pour le test`, n_train: nTrain, n_test: data.length - nTrain, post: postInfo() });
         }
 
         case 'missing': {
@@ -451,7 +513,7 @@ const MockServer = (() => {
               : counts(c)[0]?.value;
             data.forEach((r) => { if (isNull(r[c])) { r[c] = f; filled++; } });
           });
-          return info({ message: `${filled} valeur(s) imputée(s) (paramètres appris sur le train)` });
+          return info({ message: `${filled} valeur(s) imputée(s) (paramètres appris sur le train)`, post: postInfo() });
         }
 
         case 'outliers': {
@@ -464,21 +526,26 @@ const MockServer = (() => {
               if (r[c] < lo || r[c] > hi) { n++; b.method === 'clip' ? (r[c] = r[c] < lo ? round(lo) : round(hi)) : drop.add(k); }
             });
           });
+          const pctDrop = (drop.size / data.length) * 100, limit = b.max_drop_percent ?? 5;
+          if (pctDrop > limit)
+            throw new Error(`Supprimer les outliers retirerait ${drop.size} ligne(s), soit ${round(pctDrop, 1)} % du train (limite : ${limit} %). Choisissez « ramener aux bornes », augmentez k ou limitez-vous à certains attributs.`);
           data = data.filter((_, k) => !drop.has(k));
-          return info({ message: `${n} outlier(s) ${b.method === 'clip' ? 'remplacé(s) par les bornes' : 'supprimé(s)'}` });
+          return info({ message: `${n} outlier(s) ${b.method === 'clip' ? 'remplacé(s) par les bornes' : 'supprimé(s)'}`, post: postInfo() });
         }
 
         case 'encoding': {
           const e = b.encodings || {};
+          if (!Object.keys(e).length) throw new Error('Aucun attribut catégoriel à encoder.');
+          encoded = true;
           const lab = Object.keys(e).filter((k) => e[k] === 'label'), oh = Object.keys(e).filter((k) => e[k] === 'onehot');
-          return info({ message: [lab.length && `Label : ${lab.join(', ')}`, oh.length && `One-Hot : ${oh.join(', ')}`].filter(Boolean).join('. ') });
+          return info({ message: [lab.length && `Label : ${lab.join(', ')}`, oh.length && `One-Hot : ${oh.join(', ')}`].filter(Boolean).join('. '), post: postInfo() });
         }
 
         case 'normalization':
-          return info({ message: `${b.method === 'minmax' ? 'Min-Max' : 'Z-score'} appliqué (fit sur train)` });
+          return info({ message: `${b.method === 'minmax' ? 'Min-Max' : 'Z-score'} appliqué (fit sur train)`, post: postInfo() });
 
         case 'reset':
-          data = clone(original); split = false;
+          data = clone(original); split = false; encoded = false;
           return info({ message: 'Dataset réinitialisé' });
 
         default:

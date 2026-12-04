@@ -10,12 +10,13 @@
         <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 16V4M7 9l5-5 5 5M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>
       </div>
       <p class="dz-main">Déposez votre fichier ici</p>
-      <p class="muted">ou cliquez pour le choisir. CSV, Excel (une seule feuille) ou ARFF.</p>
+      <p class="muted">ou cliquez pour le choisir. CSV, Excel ou ARFF.</p>
       <div class="formats"><span>.csv</span><span>.xlsx</span><span>.arff</span></div>
       <p class="dz-file" id="file-name"></p>
     </div>
 
     <div class="card">
+      <label id="sheet-field" hidden>Feuille Excel à importer <select id="sheet-select"></select></label>
       <button class="btn primary wide" id="btn-upload" disabled>Importer le fichier</button>
 
       <div id="import-result" hidden>
