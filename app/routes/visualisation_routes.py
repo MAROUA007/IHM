@@ -9,8 +9,43 @@ from flask import Blueprint, jsonify, render_template, request
 
 from app.core import exploration as ex
 from app.session_store import get_state, has_data
+from app.utils import df_info, error, ok
 
 bp = Blueprint("visualisation", __name__, url_prefix="/visualisation")
+
+
+@bp.route("/overview")
+def overview():
+    df = get_state()["df"]
+    if df is None:
+        return error("Aucun dataset chargé. Importez d'abord un fichier.")
+    return ok(**df_info(df), **ex.overview(df))
+
+
+@bp.route("/distribution")
+def distribution():
+    """Histogramme (numérique) ou effectifs (catégoriel), tracés par Chart.js."""
+    try:
+        bins = request.args.get("bins", type=int)
+        return ok(**ex.distribution(_df(), request.args.get("column"), bins))
+    except ValueError as e:
+        return error(str(e))
+
+
+@bp.route("/box")
+def box():
+    try:
+        return ok(**ex.box_data(_df(), request.args.get("column")))
+    except ValueError as e:
+        return error(str(e))
+
+
+@bp.route("/correlation")
+def correlation():
+    try:
+        return ok(**ex.correlation(_df(), request.args.get("method", "pearson")))
+    except ValueError as e:
+        return error(str(e))
 
 
 class ApiError(ValueError):
@@ -66,7 +101,8 @@ def _int_arg(name, default, low, high):
 # ---------------------------------------------------------------------------
 @bp.route("/")
 def index():
-    return render_template("visualisation.html", active="visualisation", has_data=has_data())
+    return render_template("visualisation.html", active="visualisation", has_data=has_data(),
+                           needs_data=True)
 
 
 # ---------------------------------------------------------------------------

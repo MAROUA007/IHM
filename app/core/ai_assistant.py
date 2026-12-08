@@ -21,6 +21,8 @@ from typing import Any, Iterable, Optional
 
 import pandas as pd
 
+logger = logging.getLogger(__name__)
+
 # Racine du projet : IHM/app/core/ai_assistant.py -> parents[2] = IHM/
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 ENV_PATH = PROJECT_ROOT / ".env"
@@ -32,9 +34,6 @@ try:
     load_dotenv(ENV_PATH)
 except ImportError:  # python-dotenv absent : l'application démarre quand même
     pass
-
-# Trace technique des erreurs API : visible dans le terminal Flask uniquement.
-logger = logging.getLogger(__name__)
 
 # Modèle utilisé (modifiable dans .env sans toucher au code).
 MODELE_PAR_DEFAUT = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")

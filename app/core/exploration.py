@@ -286,3 +286,149 @@ def full_report(df, target=None):
     if target is not None and target in df.columns:
         report["class_distribution"] = class_distribution(df, target)
     return report
+
+
+MAX_DUP_ROWS = 200
+
+
+def overview(df, n_head=5):
+    head = df.head(n_head)
+    dtypes = [{
+        "column": c,
+        "dtype": str(df[c].dtype),
+        "non_null": int(df[c].notna().sum()),
+        "unique": int(df[c].nunique(dropna=True)),
+    } for c in df.columns]
+
+    dup_mask = df.duplicated()
+    # Toutes les occurrences (pas seulement les copies), regroupées, avec leur n° de ligne.
+    involved = df[df.duplicated(keep=False)]
+    if len(involved):
+        key = pd.util.hash_pandas_object(involved, index=False)
+        involved = involved.assign(_k=key.values, _i=range(len(involved))) \
+            .sort_values(["_k", "_i"]).drop(columns=["_k", "_i"])
+    dups = involved.head(MAX_DUP_ROWS)
+    first = ~dups.duplicated(keep="first")
+
+    n = len(df)
+    missing = [{
+        "column": c,
+        "count": int(k),
+        "percent": round(k / n * 100, 1) if n else 0.0,
+    } for c, k in df.isna().sum().items()]
+
+    return {
+        "head": {"columns": head.columns.tolist(), "rows": head.values.tolist()},
+        "dtypes": dtypes,
+        "duplicates": {"count": int(dup_mask.sum()), "involved": int(len(involved)),
+                       "columns": ["ligne", *df.columns.tolist()],
+                       "rows": [[int(i) + 1 if isinstance(i, (int, np.integer)) else str(i), *row]
+                                for i, row in zip(dups.index, dups.values.tolist())],
+                       "is_copy": (~first).tolist()},
+        "missing": missing,
+        "stats": five_numbers(df),
+    }
+
+
+def five_numbers(df):
+    return [{
+        "column": c,
+        "min": s["min"], "q1": s["25%"], "median": s["50%"], "q3": s["75%"], "max": s["max"],
+        "mean": s["mean"], "std": s["std"],
+    } for c, s in describe_numeric(df).items()]
+
+
+def _check_numeric(df, column):
+    if column not in df.columns:
+        raise ValueError(f"Attribut inconnu : {column}")
+    if column not in numeric_columns(df):
+        raise ValueError(f"« {column} » n'est pas numérique.")
+
+
+MAX_BINS = 60
+MAX_CATEGORIES = 30
+
+
+def _is_numeric(s):
+    return pd.api.types.is_numeric_dtype(s) and not pd.api.types.is_bool_dtype(s)
+
+
+def distribution(df, column, bins=None):
+    """Données d'un graphique de distribution, tracé côté navigateur (Chart.js).
+
+    Numérique : histogramme (`bins` = nombre d'intervalles, None = automatique,
+    règle de numpy « auto » : max(Sturges, Freedman-Diaconis)).
+    Catégoriel : effectif de chaque modalité (les plus rares regroupées en « autres »).
+    """
+    if column not in df.columns:
+        raise ValueError(f"Attribut inconnu : {column}")
+    s = df[column]
+    missing = int(s.isna().sum())
+    values = s.dropna()
+    if values.empty:
+        raise ValueError(f"« {column} » ne contient aucune valeur.")
+
+    if _is_numeric(s):
+        v = values.astype(float).to_numpy()
+        if bins:
+            edges = np.histogram_bin_edges(v, bins=max(2, min(int(bins), 200)))
+        else:
+            edges = np.histogram_bin_edges(v, bins="auto")
+            if len(edges) - 1 > MAX_BINS:
+                edges = np.histogram_bin_edges(v, bins=MAX_BINS)
+        counts, edges = np.histogram(v, bins=edges)
+        return {"column": column, "kind": "numeric", "edges": [float(e) for e in edges],
+                "counts": counts.tolist(), "n": int(len(v)), "missing": missing,
+                "auto": not bins}
+
+    vc = values.astype(str).value_counts()
+    labels, counts = vc.index.tolist(), vc.tolist()
+    if len(labels) > MAX_CATEGORIES:
+        rest = sum(counts[MAX_CATEGORIES - 1:])
+        labels = labels[:MAX_CATEGORIES - 1] + [f"autres ({len(vc) - MAX_CATEGORIES + 1})"]
+        counts = counts[:MAX_CATEGORIES - 1] + [rest]
+    return {"column": column, "kind": "categorical", "labels": labels, "counts": counts,
+            "n": int(len(values)), "missing": missing, "distinct": int(len(vc))}
+
+
+def box_data(df, column, factor=1.5):
+    """Les nombres d'un boxplot + la liste des outliers (même règle que le prétraitement)."""
+    from app.core.preprocessing.transform import iqr_bounds
+
+    _check_numeric(df, column)
+    s = df[column].dropna().astype(float)
+    b = iqr_bounds(s, factor)
+    if b is None:
+        raise ValueError(f"« {column} » ne contient aucune valeur.")
+    inside = s[(s >= b["low"]) & (s <= b["high"])]
+    out = s[(s < b["low"]) | (s > b["high"])].sort_values()
+    return {
+        "column": column, "factor": factor, "n": int(len(s)),
+        "min": float(s.min()), "max": float(s.max()), "median": float(s.median()),
+        **{k: float(v) for k, v in b.items()},
+        "whisker_low": float(inside.min()) if len(inside) else b["q1"],
+        "whisker_high": float(inside.max()) if len(inside) else b["q3"],
+        "outliers": [{"row": int(i) + 1 if isinstance(i, (int, np.integer)) else str(i),
+                      "value": float(v)} for i, v in out.items()],
+    }
+
+
+def correlation(df, method="pearson"):
+    if method not in ("pearson", "spearman"):
+        raise ValueError("Méthode de corrélation inconnue.")
+    cols = numeric_columns(df)
+    if len(cols) < 2:
+        raise ValueError("Il faut au moins deux attributs numériques.")
+    corr = df[cols].corr(method=method).fillna(0.0)
+    return {"columns": cols, "matrix": corr.round(3).values.tolist()}
+
+
+def category_counts(df, column):
+    if column not in df.columns:
+        raise ValueError(f"Attribut inconnu : {column}")
+    vc = df[column].value_counts(dropna=True)
+    return {
+        "column": column,
+        "values": [{"value": str(v), "count": int(k)} for v, k in vc.items()],
+        "missing": int(df[column].isna().sum()),
+    }
