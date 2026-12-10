@@ -1,293 +1,347 @@
 """Transformations APRÈS la séparation train / test.
 
-!! Tout ce qui s'apprend (médiane, moyenne, mode, bornes IQR, catégories,
-min, max, écart-type) est calculé sur le TRAIN seulement, puis appliqué
-au train ET au test. !!
+RÈGLE : tout ce qui s'apprend (médiane, moyenne, mode, bornes IQR, catégories,
+moyenne / écart-type, min / max) est calculé sur le TRAIN seulement, puis
+appliqué au train ET au test. Le test ne perd jamais de ligne : l'évaluation
+porte toujours sur le même jeu.
 
 Logique pure : aucun import Flask.
 
-Convention : chaque fonction `xxx(X_train, X_test, ...)` ne modifie pas les
-DataFrames reçus et retourne `(X_train, X_test, y_train, info)` où `info` vaut
-`{"step", "params", "summary", "apply", "fitted"}` :
-  - `apply(X)` rejoue l'étape sur une nouvelle saisie (page Prédiction) avec
-    les paramètres appris ; elle ne retire jamais de ligne ;
-  - `fitted` contient ce qui a été appris (stocké dans state["transformers"]).
-y_train est renvoyé car supprimer des lignes du train doit aussi les retirer de y.
+Architecture « recette » :
+  - `state["history"]` ne contient que des paramètres JSON (pas d'objets) ;
+  - `prepare(split, steps)` repart du split d'origine et applique toujours les
+    étapes dans le même ordre : valeurs manquantes -> outliers -> encodage
+    -> normalisation ;
+  - chaque étape apprend sur le train et renvoie `apply(frame, drop=False)` :
+      * `drop=True` (train uniquement) autorise la suppression de lignes ;
+      * par défaut, `apply` ne retire JAMAIS de ligne : c'est ce qu'utilise le
+        test et la page Prédiction.
+
+Étapes et paramètres (clé de `steps` -> params) :
+  "missing"       {"numeric_strategy": "median"|"mean"|"drop",
+                   "categorical_strategy": "mode"|"drop"}
+  "outliers"      {"method": "clip"|"drop"|"none", "factor": 1.5,
+                   "columns": [...], "max_drop_percent": 5.0}
+  "encoding"      {"encodings": {"colonne": "onehot"|"label"}}
+  "normalization" {"method": "zscore"|"minmax"}
 """
-import numpy as np
+import math
+
 import pandas as pd
+from sklearn.preprocessing import MinMaxScaler, StandardScaler
+
+from app.core.split import split_data
 
 DEFAULT_IQR_FACTOR = 1.5
 DEFAULT_MAX_DROP_PERCENT = 5.0
 MAX_OUTLIER_EXAMPLES = 8
 
 
-def _info(step, params, summary, apply, fitted):
-    return {"step": step, "params": params, "summary": summary, "apply": apply, "fitted": fitted}
-
-
-def numeric_features(X):
-    return [c for c in X.columns
-            if pd.api.types.is_numeric_dtype(X[c]) and not pd.api.types.is_bool_dtype(X[c])]
-
-
-def categorical_features(X):
-    return [c for c in X.columns
-            if not pd.api.types.is_numeric_dtype(X[c]) and not pd.api.types.is_bool_dtype(X[c])]
-
-
-def _check_columns(X, columns, kind):
-    unknown = [c for c in columns if c not in X.columns]
-    if unknown:
-        raise ValueError(f"Attributs introuvables : {', '.join(map(str, unknown))}")
-    if kind == "numeric":
-        bad = [c for c in columns if c not in numeric_features(X)]
-        if bad:
-            raise ValueError(f"Attributs non numériques : {', '.join(map(str, bad))}")
+def _choice(params, key, default, allowed):
+    value = params.get(key, default)
+    if value not in allowed:
+        raise ValueError(f"Valeur incorrecte pour {key} : {value}.")
+    return value
 
 
 # ---------------------------------------------------------------------------
-# 6. Valeurs manquantes
+# Valeurs manquantes
 # ---------------------------------------------------------------------------
-def _mode(s):
-    m = s.dropna().mode()
-    return m.iloc[0] if len(m) else None
+def _missing(train, params):
+    """Médiane / moyenne / mode appris sur le train.
 
-
-def impute_missing(X_train, X_test, y_train, numeric_strategy="median", categorical_strategy="mode"):
-    """Complète les valeurs manquantes.
-
-    numeric_strategy : "median" | "mean" | "drop" ; categorical_strategy : "mode" | "drop".
-    "drop" supprime les lignes du TRAIN seulement : on n'enlève jamais de lignes au
-    test (l'évaluation doit porter sur les mêmes données). Le test et les saisies
-    de prédiction sont donc complétés avec la médiane / le mode appris sur le train.
+    "drop" supprime les lignes incomplètes du TRAIN seulement. Le test et les
+    saisies de prédiction sont complétés avec la médiane / le mode du train.
     """
-    if numeric_strategy not in ("median", "mean", "drop"):
-        raise ValueError("Stratégie numérique inconnue (median, mean ou drop).")
-    if categorical_strategy not in ("mode", "drop"):
-        raise ValueError("Stratégie catégorielle inconnue (mode ou drop).")
+    numeric = train.select_dtypes(include="number").columns
+    num_rule = _choice(params, "numeric_strategy", "median", ("median", "mean", "drop"))
+    cat_rule = _choice(params, "categorical_strategy", "mode", ("mode", "drop"))
+    drop_columns = []
+    replacements = {}
+    for col in train:
+        rule = num_rule if col in numeric else cat_rule
+        observed = train[col].dropna()
+        if observed.empty:
+            raise ValueError(f"« {col} » est vide dans le train. Retirez cet attribut.")
+        if rule == "drop":
+            drop_columns.append(col)
+        # Valeur apprise sur le train, utilisée pour le test même en mode "drop".
+        if col in numeric:
+            replacements[col] = observed.mean() if rule == "mean" else observed.median()
+        else:
+            replacements[col] = observed.value_counts().idxmax()
 
-    num, cat = numeric_features(X_train), categorical_features(X_train)
-    Xtr, Xte, ytr = X_train.copy(), X_test.copy(), y_train.copy()
+    def apply(frame, drop=False):
+        result = frame.copy()
+        if drop and drop_columns:
+            result = result.dropna(subset=drop_columns)
+        for col, value in replacements.items():
+            if result[col].isna().any():
+                if col in numeric:
+                    result[col] = result[col].astype(float)
+                elif isinstance(result[col].dtype, pd.CategoricalDtype) \
+                        and value not in result[col].cat.categories:
+                    result[col] = result[col].cat.add_categories([value])
+                result[col] = result[col].fillna(value)
+        return result
 
-    drop_cols = (num if numeric_strategy == "drop" else []) + (cat if categorical_strategy == "drop" else [])
-    n_dropped = 0
-    if drop_cols:
-        keep = ~Xtr[drop_cols].isna().any(axis=1)
-        n_dropped = int((~keep).sum())
-        Xtr, ytr = Xtr[keep], ytr[keep]
+    return apply
 
-    fill = {}
-    for c in num:
-        s = Xtr[c].dropna()
-        if s.empty:
+
+# ---------------------------------------------------------------------------
+# Outliers (règle des boxplots : Q1 - k*IQR, Q3 + k*IQR)
+# ---------------------------------------------------------------------------
+def _parse_factor(value):
+    try:
+        factor = float(value)
+    except (TypeError, ValueError):
+        raise ValueError("Le coefficient IQR doit être un nombre.") from None
+    if not math.isfinite(factor) or factor < 0.5:
+        raise ValueError("Le coefficient IQR doit être supérieur ou égal à 0,5.")
+    return factor
+
+
+def _bounds(train, columns, factor):
+    """Bornes apprises sur le train : ({colonne: (bas, haut)}, colonnes ignorées).
+
+    Une colonne dont l'IQR est nul (binaire 0/1, quasi constante) est ignorée :
+    ses bornes seraient dégénérées et écraseraient la variable.
+    """
+    bounds, ignored = {}, []
+    for col in columns:
+        observed = train[col].dropna()
+        if observed.empty:
+            raise ValueError(f"Impossible de calculer les quartiles de « {col} » sur le train.")
+        q1, q3 = observed.quantile([0.25, 0.75])
+        iqr = float(q3 - q1)
+        if iqr == 0:
+            ignored.append(col)
             continue
-        fill[c] = float(s.mean() if numeric_strategy == "mean" else s.median())
-    for c in cat:
-        m = _mode(Xtr[c])
-        if m is not None:
-            fill[c] = m
-
-    def apply(X):
-        X = X.copy()
-        for c, v in fill.items():
-            if c in X.columns and X[c].isna().any():
-                if isinstance(X[c].dtype, pd.CategoricalDtype) and v not in X[c].cat.categories:
-                    X[c] = X[c].cat.add_categories([v])
-                X[c] = X[c].fillna(v)
-        return X
-
-    n_train = int(Xtr.isna().sum().sum())
-    n_test = int(Xte.isna().sum().sum())
-    Xtr, Xte = apply(Xtr), apply(Xte)
-
-    parts = []
-    if n_dropped:
-        parts.append(f"{n_dropped} ligne(s) du train supprimée(s)")
-    parts.append(f"{n_train} valeur(s) complétée(s) dans le train, {n_test} dans le test")
-    still = [c for c in Xtr.columns if Xtr[c].isna().any() or Xte[c].isna().any()]
-    if still:
-        parts.append(f"encore vides (aucune valeur dans le train) : {', '.join(map(str, still))}")
-    params = {"numeric_strategy": numeric_strategy, "categorical_strategy": categorical_strategy}
-    return Xtr, Xte, ytr, _info("missing", params, ". ".join(parts), apply, {"fill": fill})
+        bounds[col] = (float(q1) - factor * iqr, float(q3) + factor * iqr)
+    return bounds, ignored
 
 
-# ---------------------------------------------------------------------------
-# 7. Outliers (règle des boxplots : Q1 − k·IQR, Q3 + k·IQR)
-# ---------------------------------------------------------------------------
-def iqr_bounds(s, factor=DEFAULT_IQR_FACTOR):
-    """Bornes de la règle des boxplots ; c'est aussi celle de la page Explorer."""
-    s = pd.Series(s).dropna()
-    if s.empty:
-        return None
-    q1, q3 = float(s.quantile(.25)), float(s.quantile(.75))
-    iqr = q3 - q1
-    return {"q1": q1, "q3": q3, "iqr": iqr, "low": q1 - factor * iqr, "high": q3 + factor * iqr}
-
-
-def _outlier_mask(s, b):
-    return (s < b["low"]) | (s > b["high"])
+def _outside(frame, bounds):
+    """Masque des lignes ayant au moins une valeur hors bornes (NaN ignoré)."""
+    mask = pd.Series(False, index=frame.index)
+    for col, (low, high) in bounds.items():
+        mask |= (frame[col] < low) | (frame[col] > high)
+    return mask
 
 
 def detect_outliers(X_train, X_test=None, columns=None, factor=DEFAULT_IQR_FACTOR):
-    """Ce que verrait le boxplot de chaque attribut : bornes (apprises sur le train),
-    nombre de valeurs hors bornes dans le train et le test, exemples. Ne modifie rien."""
-    factor = float(factor)
-    if factor <= 0:
-        raise ValueError("Le coefficient k doit être positif.")
-    columns = list(columns) if columns else numeric_features(X_train)
-    _check_columns(X_train, columns, "numeric")
+    """Aperçu sans modification : ce que verrait le boxplot de chaque attribut.
+
+    Bornes apprises sur le train, nombre de valeurs hors bornes dans le train
+    et le test, quelques exemples. Résultat prêt pour `jsonify`.
+    """
+    factor = _parse_factor(factor)
+    numeric = list(X_train.select_dtypes(include="number").columns)
+    columns = list(columns) if columns else numeric
+    if any(c not in numeric for c in columns):
+        raise ValueError("Sélectionnez des attributs numériques pour les outliers.")
+    bounds, ignored = _bounds(X_train, columns, factor)
     n = len(X_train)
-    rows, any_mask = [], pd.Series(False, index=X_train.index)
-    for c in columns:
-        b = iqr_bounds(X_train[c], factor)
-        if b is None:
-            continue
-        m = _outlier_mask(X_train[c], b)
-        any_mask |= m
-        values = X_train.loc[m, c].sort_values()
-        examples = values.head(MAX_OUTLIER_EXAMPLES // 2).tolist() + \
-            values.tail(MAX_OUTLIER_EXAMPLES // 2).tolist() if len(values) > MAX_OUTLIER_EXAMPLES \
-            else values.tolist()
-        n_test = int(_outlier_mask(X_test[c], b).sum()) if X_test is not None and c in X_test else None
-        rows.append({"column": c, **{k: round(v, 4) for k, v in b.items()},
-                     "n_train": int(m.sum()), "percent_train": round(m.mean() * 100, 1) if n else 0.0,
-                     "n_test": n_test, "examples": [round(float(v), 4) for v in examples]})
-    n_rows = int(any_mask.sum())
-    return {"factor": factor, "columns": rows, "rows_with_outliers": n_rows,
+    rows = []
+    for col, (low, high) in bounds.items():
+        out = X_train.loc[(X_train[col] < low) | (X_train[col] > high), col].sort_values()
+        half = MAX_OUTLIER_EXAMPLES // 2
+        examples = out.tolist() if len(out) <= MAX_OUTLIER_EXAMPLES \
+            else out.head(half).tolist() + out.tail(half).tolist()
+        n_test = None
+        if X_test is not None and col in X_test:
+            n_test = int(((X_test[col] < low) | (X_test[col] > high)).sum())
+        rows.append({"column": col, "low": round(low, 4), "high": round(high, 4),
+                     "n_train": int(len(out)),
+                     "percent_train": round(len(out) / n * 100, 1) if n else 0.0,
+                     "n_test": n_test,
+                     "examples": [round(float(v), 4) for v in examples]})
+    n_rows = int(_outside(X_train, bounds).sum())
+    return {"factor": factor, "columns": rows, "ignored": ignored,
+            "rows_with_outliers": n_rows,
             "percent_rows": round(n_rows / n * 100, 1) if n else 0.0}
 
 
-def treat_outliers(X_train, X_test, y_train, method="clip", factor=DEFAULT_IQR_FACTOR,
-                   columns=None, max_drop_percent=DEFAULT_MAX_DROP_PERCENT):
-    """Traite les outliers avec des bornes apprises sur le train.
+def _outliers(train, params):
+    """clip : ramène aux bornes (train et test).
 
-    clip : ramène aux bornes (train et test).
-    drop : supprime les lignes du TRAIN qui ont au moins un outlier, mais refuse
-           si cela dépasse `max_drop_percent` % du train. Le test n'est jamais
-           amputé : ses outliers sont ramenés aux bornes.
+    drop : supprime les lignes du TRAIN ayant un outlier, mais refuse si cela
+    dépasse `max_drop_percent` % du train. Le test est seulement ramené aux bornes.
     """
-    if method not in ("clip", "drop", "none"):
-        raise ValueError("Action inconnue (clip, drop ou none).")
-    factor = float(factor)
-    if factor <= 0:
-        raise ValueError("Le coefficient k doit être positif.")
-    columns = list(columns) if columns else numeric_features(X_train)
-    _check_columns(X_train, columns, "numeric")
-    params = {"method": method, "factor": factor, "columns": columns,
-              "max_drop_percent": max_drop_percent}
-    if method == "none" or not columns:
-        return X_train, X_test, y_train, _info("outliers", params, "Outliers conservés", None, None)
+    method = _choice(params, "method", "clip", ("clip", "drop", "none"))
+    if method == "none":
+        return lambda frame, drop=False: frame.copy()
+    factor = _parse_factor(params.get("factor", DEFAULT_IQR_FACTOR))
+    numeric = train.select_dtypes(include="number").columns
+    columns = params.get("columns") or list(numeric)
+    if not isinstance(columns, list) or any(c not in numeric for c in columns):
+        raise ValueError("Sélectionnez des attributs numériques pour les outliers.")
+    bounds, _ = _bounds(train, columns, factor)
 
-    bounds = {c: b for c in columns if (b := iqr_bounds(X_train[c], factor)) is not None}
-
-    def apply(X):
-        X = X.copy()
-        for c, b in bounds.items():
-            if c in X.columns:
-                X[c] = X[c].clip(b["low"], b["high"])
-        return X
-
-    Xtr, ytr = X_train, y_train
-    n_test = sum(int(_outlier_mask(X_test[c], b).sum()) for c, b in bounds.items())
     if method == "drop":
-        mask = pd.Series(False, index=X_train.index)
-        for c, b in bounds.items():
-            mask |= _outlier_mask(X_train[c], b)
-        n_drop, n = int(mask.sum()), len(X_train)
-        pct = n_drop / n * 100 if n else 0
-        limit = float(max_drop_percent)
+        try:
+            limit = float(params.get("max_drop_percent", DEFAULT_MAX_DROP_PERCENT))
+        except (TypeError, ValueError):
+            raise ValueError("La limite de suppression doit être un nombre.") from None
+        if not 0 <= limit <= 100:
+            raise ValueError("La limite de suppression doit être comprise entre 0 et 100 %.")
+        n_drop = int(_outside(train, bounds).sum())
+        pct = n_drop / len(train) * 100 if len(train) else 0.0
         if pct > limit:
-            raise ValueError(f"Supprimer les outliers retirerait {n_drop} ligne(s), soit {pct:.1f} % du train "
-                             f"(limite : {limit:g} %). Choisissez « ramener aux bornes », augmentez k "
-                             "ou limitez-vous à certains attributs.")
-        Xtr, ytr = X_train[~mask], y_train[~mask]
-        summary = f"{n_drop} ligne(s) du train supprimée(s) ({pct:.1f} %), {n_test} valeur(s) du test ramenée(s) aux bornes"
-    else:
-        n_train = sum(int(_outlier_mask(X_train[c], b).sum()) for c, b in bounds.items())
-        summary = f"{n_train} valeur(s) du train et {n_test} du test ramenée(s) aux bornes"
+            raise ValueError(
+                f"Supprimer les outliers retirerait {n_drop} ligne(s), soit {pct:.1f} % du train "
+                f"(limite : {limit:g} %). Choisissez « ramener aux bornes », augmentez le "
+                "coefficient ou limitez-vous à certains attributs.")
 
-    return apply(Xtr), apply(X_test), ytr, _info("outliers", params, summary, apply, {"bounds": bounds})
+    def apply(frame, drop=False):
+        result = frame.copy()
+        if method == "drop" and drop:
+            result = result.loc[~_outside(result, bounds)]
+        for col, (low, high) in bounds.items():
+            result[col] = result[col].astype(float).clip(low, high)
+        return result
+
+    return apply
 
 
 # ---------------------------------------------------------------------------
-# 8. Encodage
+# Encodage
 # ---------------------------------------------------------------------------
-def encode(X_train, X_test, y_train, encodings):
-    """encodings = {colonne: "onehot" | "label"}. Les modalités viennent du train :
-    une modalité inconnue devient -1 (label) ou une ligne de zéros (one-hot)."""
-    if not encodings:
-        raise ValueError("Aucun attribut catégoriel à encoder.")
-    _check_columns(X_train, list(encodings), None)
-    bad = {c: m for c, m in encodings.items() if m not in ("onehot", "label")}
-    if bad:
-        raise ValueError(f"Encodage inconnu : {bad}")
+def _encoding(train, params):
+    """Modalités apprises sur le train. Label : le code 0 est réservé aux
+    modalités absentes du train. One-Hot : une modalité inconnue donne des zéros."""
+    rules = params.get("encodings", {})
+    if not isinstance(rules, dict):
+        raise ValueError("Les encodages doivent être associés à des colonnes.")
+    encoders = {}
+    output_names = set(train.columns) - set(rules)
+    for col, method in rules.items():
+        if col not in train or col in train.select_dtypes(include="number").columns:
+            raise ValueError(f"« {col} » doit être un attribut catégoriel.")
+        if method not in ("label", "onehot"):
+            raise ValueError(f"Encodage inconnu pour « {col} ».")
+        series = train[col]
+        levels = sorted(series.dropna().astype(str).unique())
+        if isinstance(series.dtype, pd.CategoricalDtype) and series.dtype.ordered:
+            observed = set(levels)
+            levels = [str(v) for v in series.cat.categories if str(v) in observed]
+        if not levels:
+            raise ValueError(f"Aucune catégorie observée dans « {col} » sur le train.")
+        names = [col] if method == "label" else [f"{col}_{level}" for level in levels]
+        if output_names.intersection(names):
+            raise ValueError(f"L'encodage de « {col} » crée un nom de colonne déjà utilisé.")
+        output_names.update(names)
+        encoders[col] = (method, levels, names)
 
-    learned = {}
-    for c, method in encodings.items():
-        cats = pd.Series(X_train[c].dropna().astype(str).unique()).sort_values().tolist()
-        learned[c] = {"method": method, "categories": cats}
-
-    def apply(X):
-        X = X.copy()
-        for c, e in learned.items():
-            if c not in X.columns:
-                continue
-            s = X[c].astype("object").where(X[c].notna(), None)
-            s = s.map(lambda v: v if v is None else str(v))
-            if e["method"] == "label":
-                codes = {v: i for i, v in enumerate(e["categories"])}
-                X[c] = s.map(lambda v: np.nan if v is None else codes.get(v, -1)).astype(float)
+    def apply(frame, drop=False):
+        result = frame.drop(columns=list(encoders)).copy()
+        for col, (method, levels, names) in encoders.items():
+            if frame[col].isna().any():
+                raise ValueError(f"Complétez les valeurs manquantes de « {col} » avant l'encodage.")
+            values = frame[col].astype(str)
+            if method == "label":
+                codes = {level: i for i, level in enumerate(levels, start=1)}
+                result[col] = values.map(codes).fillna(0).astype(int)
             else:
-                pos = X.columns.get_loc(c)
-                dummies = pd.DataFrame({f"{c}_{v}": (s == v).astype(int) for v in e["categories"]},
-                                       index=X.index)
-                if s.isna().any():
-                    dummies = dummies.astype(float)
-                    dummies.loc[s.isna()] = np.nan
-                X = pd.concat([X.iloc[:, :pos], dummies, X.iloc[:, pos + 1:]], axis=1)
-        return X
+                indicators = {name: (values == level).astype(int)
+                              for name, level in zip(names, levels)}
+                result = pd.concat([result, pd.DataFrame(indicators, index=frame.index)], axis=1)
+        return result
 
-    created = [f"{c}_{v}" for c, e in learned.items() if e["method"] == "onehot" for v in e["categories"]]
-    labels = [c for c, e in learned.items() if e["method"] == "label"]
-    parts = []
-    if labels:
-        parts.append(f"Label : {', '.join(labels)}")
-    if created:
-        parts.append(f"One-Hot : {len(created)} colonne(s) créée(s)")
-    fitted = {"encodings": learned, "created": created + labels}
-    return apply(X_train), apply(X_test), y_train, _info("encoding", {"encodings": encodings},
-                                                       ". ".join(parts), apply, fitted)
+    return apply
 
 
 # ---------------------------------------------------------------------------
-# 9. Normalisation
+# Normalisation
 # ---------------------------------------------------------------------------
-def normalize(X_train, X_test, y_train, method="zscore", exclude=()):
-    """Z-score ou Min-Max sur les attributs numériques (sauf `exclude`, les colonnes encodées)."""
-    if method not in ("zscore", "minmax"):
-        raise ValueError("Méthode inconnue (zscore ou minmax).")
-    columns = [c for c in numeric_features(X_train) if c not in set(exclude)]
-    if not columns:
+def _normalization(train, params):
+    """Z-score ou Min-Max, appris sur le train (colonnes numériques reçues)."""
+    method = _choice(params, "method", "zscore", ("zscore", "minmax"))
+    columns = train.select_dtypes(include="number").columns
+    if columns.empty:
         raise ValueError("Aucun attribut numérique à normaliser.")
+    if train[columns].isna().all().any():
+        raise ValueError("Retirez ou complétez les attributs entièrement vides dans le train.")
+    scaler = StandardScaler() if method == "zscore" else MinMaxScaler()
+    scaler.fit(train[columns])
 
-    stats = {}
-    for c in columns:
-        s = X_train[c].astype(float)
-        if method == "zscore":
-            a, d = float(s.mean()), float(s.std(ddof=0))
+    def apply(frame, drop=False):
+        result = frame.copy()
+        result[columns] = scaler.transform(frame[columns])
+        return result
+
+    return apply
+
+
+TRANSFORMS = {
+    "missing": _missing,
+    "outliers": _outliers,
+    "encoding": _encoding,
+    "normalization": _normalization,
+}
+
+
+# ---------------------------------------------------------------------------
+# Orchestration
+# ---------------------------------------------------------------------------
+def for_prediction(name, apply):
+    """Adapte une étape à une saisie isolée (page Prédire).
+
+    `apply` ne supprime jamais de ligne par défaut ; le contrôle reste là par sécurité.
+    """
+    def transform_row(frame):
+        result = apply(frame)
+        if len(result) != len(frame):
+            raise ValueError(f"Cette saisie est exclue par l'étape « {name} ». "
+                             "Vérifiez les valeurs du formulaire.")
+        return result
+
+    return transform_row
+
+
+def original_split(state):
+    """Reconstruit le split d'origine depuis l'étape "split" de l'historique."""
+    if state["X_train"] is None:
+        raise ValueError("Séparez d'abord les données en train et test.")
+    settings = next((e["params"] for e in state["history"] if e["step"] == "split"), None)
+    if settings is None:
+        raise ValueError("Étape de séparation introuvable dans l'historique.")
+    return split_data(state["df"], state["target"],
+                      train_ratio=float(settings.get("train_ratio", 0.8)),
+                      random_state=int(settings.get("random_state", 42)),
+                      stratify=bool(settings.get("stratify", True)))
+
+
+def recipe(state):
+    """Paramètres des étapes de transformation enregistrées dans l'historique."""
+    return {entry["step"]: entry["params"] for entry in state["history"]
+            if entry["step"] in TRANSFORMS}
+
+
+def prepare(split, steps):
+    """Applique `steps` ({nom: params}) dans l'ordre fixe de TRANSFORMS.
+
+    Retourne ((X_train, X_test, y_train, y_test), {nom: apply}).
+    Seul le train peut perdre des lignes ; y_train est réaligné.
+    """
+    train, test, y_train, y_test = split
+    fitted = {}
+    # Calculé avant l'encodage : les codes Label et les indicatrices One-Hot
+    # gardent leur valeur.
+    numeric_inputs = list(train.select_dtypes(include="number").columns)
+    for name, fit in TRANSFORMS.items():
+        if name not in steps:
+            continue
+        params = steps[name]
+        if name == "normalization":
+            apply = fit(train[numeric_inputs], params)
         else:
-            a, d = float(s.min()), float(s.max() - s.min())
-        stats[c] = (a, d if d and not np.isnan(d) else 1.0)
-
-    def apply(X):
-        X = X.copy()
-        for c, (a, d) in stats.items():
-            if c in X.columns:
-                X[c] = (X[c].astype(float) - a) / d
-        return X
-
-    name = "Z-score" if method == "zscore" else "Min-Max"
-    return apply(X_train), apply(X_test), y_train, _info(
-        "normalization", {"method": method}, f"{name} sur {len(columns)} attribut(s), appris sur le train",
-        apply, {"method": method, "stats": stats})
+            apply = fit(train, params)
+        train, test = apply(train, drop=True), apply(test)
+        if train.empty or test.empty:
+            raise ValueError(f"L'étape « {name} » rend le train ou le test vide.")
+        fitted[name] = apply
+    labels_train = y_train.loc[train.index]
+    if steps and labels_train.nunique() < y_train.nunique():
+        raise ValueError("La suppression des lignes élimine une classe entière du train.")
+    return (train, test, labels_train, y_test.loc[test.index]), fitted

@@ -11,6 +11,8 @@ from sklearn.model_selection import StratifiedKFold, cross_val_score, cross_vali
 from sklearn.preprocessing import label_binarize
 from sklearn.tree import plot_tree
 
+import pandas as pd
+
 BLUE, SKY, NAVY = "#2f6fdf", "#8ccbf7", "#0d2147"
 CLASS_COLORS = [BLUE, NAVY, SKY, "#5b8def", "#1d4fb8", "#a9c4f5"]
 
@@ -24,6 +26,25 @@ def _metrics(y_true, y_pred):
         "f1": f1_score(y_true, y_pred, **kw),
     }
 
+def _confusion_examples(X_test, y_test, y_pred, classes, limit=20):
+    frame = pd.DataFrame(X_test)
+    class_index = {label: i for i, label in enumerate(classes)}
+    cells = [[[] for _ in classes] for _ in classes]
+
+    for pos, (actual, predicted) in enumerate(zip(y_test, y_pred)):
+        if actual not in class_index or predicted not in class_index:
+            continue
+
+        rows = cells[class_index[actual]][class_index[predicted]]
+
+        if len(rows) < limit:
+            values = frame.iloc[pos].tolist()
+            rows.append([
+                str(frame.index[pos]),
+                *["—" if pd.isna(value) else str(value) for value in values],
+            ])
+
+    return {"columns": ["Index", *map(str, frame.columns)], "cells": cells}
 
 def evaluate(model, X_test, y_test):
     y_pred = model.predict(X_test)
@@ -38,6 +59,7 @@ def evaluate(model, X_test, y_test):
         "confusion_matrix": {
             "labels": [str(c) for c in classes],
             "matrix": confusion_matrix(y_test, y_pred, labels=classes).tolist(),
+            "examples": _confusion_examples(X_test, y_test, y_pred, classes),
         },
         "roc": roc,
     }
