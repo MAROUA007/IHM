@@ -1,5 +1,5 @@
 import numpy as np
-from sklearn.model_selection import cross_val_score
+from sklearn.model_selection import StratifiedKFold, cross_val_score
 from sklearn.tree import DecisionTreeClassifier
 
 NAME = "C4.5"
@@ -35,7 +35,8 @@ def choose_pruning_alpha(params, X_train, y_train, n_candidates=10, cv=5):
     path = build(params).cost_complexity_pruning_path(X_train, y_train)
     alphas = np.unique(np.quantile(path.ccp_alphas[:-1], np.linspace(0, 1, n_candidates))) \
         if len(path.ccp_alphas) > 1 else np.array([0.0])
-    cv = max(2, min(cv, y_train.value_counts().min()))
-    scores = [cross_val_score(build(params, a), X_train, y_train, cv=cv).mean() for a in alphas]
+    cv = max(2, min(cv, int(y_train.value_counts().min())))
+    folds = StratifiedKFold(n_splits=cv, shuffle=True, random_state=42)
+    scores = [cross_val_score(build(params, a), X_train, y_train, cv=folds).mean() for a in alphas]
     best = max(scores)
     return float(max(a for a, s in zip(alphas, scores) if s >= best - 1e-9))

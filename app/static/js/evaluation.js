@@ -136,7 +136,7 @@ $('#btn-compare').addEventListener('click', () => {
     }).join('')}</tr>`).join('')}</tbody></table>`;
 
   $('#compare-box').hidden = false;
-  const palette = { knn: COLORS.num, nb: COLORS.cat, c45: COLORS.ink, cart: hatchPattern() };
+  const palette = { knn: COLORS.num, nb: COLORS.cat, c45: COLORS.ink, cart: hatchPattern(), mlp: '#5b8def' };
   drawChart('compare-chart', {
     type: 'bar',
     data: { labels: METRICS.map(([, l]) => l),

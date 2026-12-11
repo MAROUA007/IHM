@@ -26,4 +26,5 @@ def cross_validate():
         results = {name: evaluation.cross_validate_model(m, X_train, y_train) for name, m in models.items()}
     except ValueError as e:
         return error(str(e))
+    state.setdefault("cv", {}).update(results)
     return ok(results=results)

@@ -26,8 +26,17 @@ def _metrics(y_true, y_pred):
         "f1": f1_score(y_true, y_pred, **kw),
     }
 
-def _confusion_examples(X_test, y_test, y_pred, classes, limit=20):
-    frame = pd.DataFrame(X_test)
+def _cell(value):
+    if pd.isna(value):
+        return "—"
+    if isinstance(value, (float, np.floating)):
+        return f"{value:.2f}".rstrip("0").rstrip(".")
+    return str(value)
+
+
+def _confusion_examples(X_test, y_test, y_pred, classes, limit=20, display=None):
+    # display : les mêmes lignes avec leurs valeurs d'origine (avant normalisation), plus lisibles.
+    frame = pd.DataFrame(X_test) if display is None else display
     class_index = {label: i for i, label in enumerate(classes)}
     cells = [[[] for _ in classes] for _ in classes]
 
@@ -41,12 +50,12 @@ def _confusion_examples(X_test, y_test, y_pred, classes, limit=20):
             values = frame.iloc[pos].tolist()
             rows.append([
                 str(frame.index[pos]),
-                *["—" if pd.isna(value) else str(value) for value in values],
+                *[_cell(value) for value in values],
             ])
 
     return {"columns": ["Index", *map(str, frame.columns)], "cells": cells}
 
-def evaluate(model, X_test, y_test):
+def evaluate(model, X_test, y_test, display=None):
     y_pred = model.predict(X_test)
     classes = list(model.classes_)
     metrics = _metrics(y_test, y_pred)
@@ -59,7 +68,7 @@ def evaluate(model, X_test, y_test):
         "confusion_matrix": {
             "labels": [str(c) for c in classes],
             "matrix": confusion_matrix(y_test, y_pred, labels=classes).tolist(),
-            "examples": _confusion_examples(X_test, y_test, y_pred, classes),
+            "examples": _confusion_examples(X_test, y_test, y_pred, classes, display=display),
         },
         "roc": roc,
     }
@@ -111,9 +120,17 @@ def plot_tree_fig(model, feature_names, title, display_depth=3):
     return fig
 
 
-def k_curve(build_model, X_train, y_train, k_values, cv=5):
+def cv_folds(y_train, cv=5):
+    """Les mêmes 5 plis partout (courbe de k, élagage, validation croisée, recherche) :
+    stratifiés, lignes mélangées, graine fixée. Sinon une même configuration aurait
+    deux scores différents selon l'écran."""
     cv = max(2, min(cv, int(y_train.value_counts().min())))
-    accuracies = [cross_val_score(build_model(k), X_train, y_train, cv=cv, scoring="accuracy").mean()
+    return StratifiedKFold(n_splits=cv, shuffle=True, random_state=42)
+
+
+def k_curve(build_model, X_train, y_train, k_values, cv=5):
+    folds = cv_folds(y_train, cv)
+    accuracies = [cross_val_score(build_model(k), X_train, y_train, cv=folds, scoring="accuracy").mean()
                   for k in k_values]
     best = k_values[int(np.argmax(accuracies))]
     return {"k": list(k_values), "accuracy": [round(a, 4) for a in accuracies], "best_k": best}
@@ -131,8 +148,8 @@ def depth_curve(build_model, X_train, y_train, X_test, y_test, max_depth):
 
 
 def cross_validate_model(model, X, y, cv=5):
-    cv = max(2, min(cv, int(y.value_counts().min())))
-    folds = StratifiedKFold(n_splits=cv, shuffle=True, random_state=42)
+    folds = cv_folds(y, cv)
+    cv = folds.get_n_splits()
     scores = cross_validate(clone(model), X, y, cv=folds, scoring=["accuracy", "f1_weighted"])
     acc, f1 = scores["test_accuracy"], scores["test_f1_weighted"]
     return {

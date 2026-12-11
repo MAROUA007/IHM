@@ -245,7 +245,11 @@ def _encoding(train, params):
         raise ValueError("Les encodages doivent être associés à des colonnes.")
     encoders = {}
     output_names = set(train.columns) - set(rules)
-    for col, method in rules.items():
+    # Ordre des colonnes du jeu, pas celui de la requête : le résultat (et l'arbre
+    # entraîné ensuite) ne dépend pas de l'ordre dans lequel l'interface envoie les choix.
+    ordered = [c for c in train.columns if c in rules] + [c for c in rules if c not in train]
+    for col in ordered:
+        method = rules[col]
         if col not in train or col in train.select_dtypes(include="number").columns:
             raise ValueError(f"« {col} » doit être un attribut catégoriel.")
         if method not in ("label", "onehot"):

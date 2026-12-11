@@ -13,6 +13,63 @@
   var MAX_HISTORY = 10;          // messages (questions + réponses)
   var MAX_QUESTION_LENGTH = 2000;
   var TIMEOUT_MS = 45000;        // le serveur coupe à 30 s, on garde une marge
+  var STORAGE_KEY = "ai-assistant-conversation";
+  var MAX_SAVED = 40;            // messages affichés gardés d'une page à l'autre
+
+  var PAGES = {
+    main: "Accueil", import_data: "Importer", visualisation: "Explorer", preprocessing: "Prétraiter",
+    classification: "Entraîner", evaluation: "Évaluer", prediction: "Prédire",
+  };
+
+  var SUGGESTIONS = {
+    main: ["Par où commencer ?", "Quelles sont les étapes d'une étude de data mining ?"],
+    import_data: ["Mon fichier est-il prêt pour la classification ?", "Quelle colonne choisir comme cible ?",
+      "Que faire après l'import ?"],
+    visualisation: ["Que remarques-tu dans mes données ?", "Quels attributs semblent les plus liés à la cible ?",
+      "Quels attributs ont des outliers, et que faire ?"],
+    preprocessing: ["Quelle est la prochaine étape à faire ?", "Médiane ou moyenne pour mes valeurs manquantes ?",
+      "One-Hot ou Label pour mes attributs catégoriels ?"],
+    classification: ["Quel modèle me conseilles-tu pour ce jeu ?", "Quel k choisir pour le KNN ?",
+      "Faut-il limiter la profondeur de l'arbre ?"],
+    evaluation: ["Explique-moi ma matrice de confusion", "Quel est le meilleur modèle, et pourquoi ?",
+      "Un de mes modèles surapprend-il ?"],
+    prediction: ["Comment le modèle prend-il sa décision ?", "Quel modèle utiliser pour prédire ?",
+      "Pourquoi ma saisie est-elle prétraitée ?"],
+  };
+
+  function pageActuelle() {
+    return (document.body && document.body.dataset.page) || "main";
+  }
+
+  function texteSelection(id) {
+    var el = document.getElementById(id);
+    if (!el || el.selectedIndex < 0 || !el.options[el.selectedIndex]) {
+      return "";
+    }
+    return el.options[el.selectedIndex].text;
+  }
+
+  // Ce que l'utilisateur voit : envoyé comme donnée, le serveur ajoute tout l'état de la session.
+  function contextePage() {
+    var page = pageActuelle();
+    var lignes = ["Page actuelle : " + (PAGES[page] || page) + "."];
+    var onglet = document.querySelector(".subtab.active");
+    if (page === "visualisation" && onglet) {
+      lignes.push("Onglet ouvert : " + onglet.textContent.trim() + ".");
+    }
+    if (page === "evaluation" && texteSelection("eval-model")) {
+      lignes.push("Modèle affiché : " + texteSelection("eval-model") + ".");
+    }
+    if (page === "prediction" && texteSelection("pred-model")) {
+      lignes.push("Modèle choisi pour prédire : " + texteSelection("pred-model") + ".");
+      var classe = document.getElementById("pred-class");
+      var resultat = document.getElementById("pred-result");
+      if (classe && resultat && !resultat.hidden && classe.textContent.trim()) {
+        lignes.push("Dernière classe prédite : " + classe.textContent.trim() + ".");
+      }
+    }
+    return lignes.join(" ");
+  }
 
   // -------------------------------------------------------------------
   // Rendu Markdown (sans bibliothèque externe)
@@ -265,6 +322,52 @@
 
     var historique = [];
     var enCours = false;
+    var affiches = [];
+    var restauration = false;
+    var zoneSuggestions = panneau.querySelector("[data-assistant-suggestions]");
+
+    function sauver() {
+      try {
+        sessionStorage.setItem(STORAGE_KEY, JSON.stringify({
+          affiches: affiches.slice(-MAX_SAVED), historique: historique,
+        }));
+      } catch (e) { /* stockage indisponible : la conversation reste dans la page */ }
+    }
+
+    function restaurer() {
+      var donnees = null;
+      try {
+        donnees = JSON.parse(sessionStorage.getItem(STORAGE_KEY) || "null");
+      } catch (e) { donnees = null; }
+      if (!donnees || !Array.isArray(donnees.affiches)) {
+        return;
+      }
+      historique = Array.isArray(donnees.historique) ? donnees.historique.slice(-MAX_HISTORY) : [];
+      restauration = true;
+      donnees.affiches.forEach(function (m) {
+        if (m && typeof m.content === "string") {
+          ajouterMessage(m.role === "user" ? "user" : "assistant", m.content, !!m.error);
+        }
+      });
+      restauration = false;
+    }
+
+    function afficherSuggestions() {
+      if (!zoneSuggestions) {
+        return;
+      }
+      zoneSuggestions.innerHTML = "";
+      (SUGGESTIONS[pageActuelle()] || SUGGESTIONS.main).forEach(function (texte) {
+        var puce = document.createElement("button");
+        puce.type = "button";
+        puce.className = "ai-chip";
+        puce.textContent = texte;
+        puce.addEventListener("click", function () {
+          envoyer(texte);
+        });
+        zoneSuggestions.appendChild(puce);
+      });
+    }
 
     // L'assistant appelle toujours le backend Python (/api/assistant).
     // Le mode Démo ne concerne que les autres routes (import, visualisation...).
@@ -293,6 +396,11 @@
       message.appendChild(bulle);
       zoneMessages.appendChild(message);
       defilerEnBas();
+      if (!restauration) {
+        affiches.push({ role: role, content: contenu, error: !!estErreur });
+        affiches = affiches.slice(-MAX_SAVED);
+        sauver();
+      }
     }
 
     function afficherIndicateur(visible) {
@@ -371,7 +479,7 @@
           body: JSON.stringify({
             question: question,
             history: historique,
-            context: "",
+            context: contextePage(),
           }),
           signal: controleur.signal,
         });
@@ -400,6 +508,7 @@
         historique.push({ role: "user", content: question });
         historique.push({ role: "assistant", content: donnees.answer });
         historique = historique.slice(-MAX_HISTORY);
+        sauver();
       } catch (erreur) {
         var texteErreur;
         if (erreur && erreur.name === "AbortError") {
@@ -446,6 +555,8 @@
     if (boutonEffacer) {
       boutonEffacer.addEventListener("click", function () {
         historique = [];
+        affiches = [];
+        sauver();
         zoneMessages.querySelectorAll(".ai-message").forEach(function (message) {
           message.remove();
         });
@@ -456,6 +567,8 @@
       });
     }
 
+    afficherSuggestions();
+    restaurer();
     adapterHauteur();
   }
 

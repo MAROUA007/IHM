@@ -493,3 +493,56 @@ tr.dup-copy td:first-child::after { content: "copie"; margin-left: 6px; font-siz
   cursor: default;
 }
 
+.tune-box { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 14px; }
+.tune-result:not(:empty) { margin-top: 12px; }
+.tune-best { background: #eef4ff; border-radius: var(--r-lg, 14px); padding: 14px 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.tune-score b { font-size: 24px; font-weight: 500; letter-spacing: -0.03em; color: var(--text); margin-right: 8px; }
+.tune-score span { font-size: 12.5px; color: var(--muted); }
+.tune-params { flex-basis: 100%; margin: 0; font-size: 13px; color: #444; }
+.tune-params b { color: var(--text); font-weight: 600; }
+.tune-top { margin-top: 10px; font-size: 13px; }
+.tune-top summary { cursor: pointer; color: var(--blue); }
+.tune-top table { margin-top: 6px; }
+
+/* ---------------------------------------------------------------- page d'accueil */
+.landing-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 22px; }
+.landing-top .brand { text-decoration: none; color: var(--text); }
+.landing-name { font-size: 18px; font-weight: 500; letter-spacing: -0.02em; }
+.landing-hero { display: grid; grid-template-columns: 1.15fr 1fr; gap: 40px; align-items: center; padding: 48px; }
+.landing-hero h1 { font-size: 52px; line-height: 1.05; letter-spacing: -0.04em; margin: 18px 0 16px; color: var(--black); }
+.landing-lead { color: var(--muted); font-size: 16px; line-height: 1.6; max-width: 46ch; margin: 0 0 28px; }
+.landing-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.landing-cta { display: inline-flex; align-items: center; gap: 8px; padding: 14px 24px; font-size: 15px; }
+.landing-visual { background: var(--inner); border-radius: var(--r-lg); padding: 28px 28px 20px; }
+.landing-bars { display: flex; align-items: flex-end; gap: 10px; height: 220px; }
+.landing-bars .b { flex: 1; border-radius: 10px; }
+.landing-bars .num, .landing-legend i.num { background: var(--blue); }
+.landing-bars .cat, .landing-legend i.cat { background: var(--sky); }
+.landing-bars .target, .landing-legend i.target { background: var(--navy); }
+.landing-bars .miss { background: linear-gradient(var(--blue), var(--blue)) bottom / 100% 86% no-repeat, var(--hatch-navy); }
+.landing-legend i.miss { background: var(--hatch-navy); }
+.landing-legend { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 16px; font-size: 12.5px; color: var(--muted); }
+.landing-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.landing-legend i { width: 18px; height: 8px; border-radius: 4px; display: inline-block; }
+.landing-steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.landing-steps li { display: flex; gap: 14px; align-items: flex-start; background: var(--inner); border-radius: var(--r-lg); padding: 18px; }
+.landing-steps .n { flex: 0 0 30px; height: 30px; border-radius: 50%; background: var(--black); color: #fff; display: grid; place-items: center; font-weight: 500; font-size: 13px; }
+.landing-steps b { display: block; font-weight: 500; margin-bottom: 2px; }
+.landing-steps span:not(.n) { color: var(--muted); font-size: 13px; }
+.landing-points { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.landing-points .card { margin-bottom: 14px; }
+.landing-points h3 { margin-bottom: 8px; }
+.landing-points p { margin: 0; color: var(--muted); }
+.landing-footer { display: grid; grid-template-columns: 2fr 1fr; gap: 24px; }
+.landing-footer p { margin: 4px 0 0; }
+.landing-label { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+@media (max-width: 900px) {
+  .landing-hero { grid-template-columns: 1fr; padding: 28px; }
+  .landing-hero h1 { font-size: 38px; }
+  .landing-steps, .landing-points, .landing-footer { grid-template-columns: 1fr; }
+}
+
+.manual-types summary { cursor: pointer; font-weight: 500; color: var(--black); padding: 4px 0; }
+.manual-types summary .muted { font-weight: 400; }
+.manual-types[open] summary { margin-bottom: 10px; }
+.manual-types .table-wrap { margin: 8px 0 14px; }

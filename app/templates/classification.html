@@ -6,15 +6,22 @@
 {% block content %}
   <div class="grid-models">
     <article class="card model">
-      <div class="card-head"><h3>KNN</h3><span class="chip">k plus proches voisins · distance euclidienne</span></div>
-      <div class="fields-3 two">
+      <div class="card-head"><h3>KNN</h3><span class="chip">k plus proches voisins</span></div>
+      <div class="fields-3">
         <label>k <input type="number" id="knn-k" value="5" min="1"></label>
         <label>Vote
           <select id="knn-weights"><option value="uniform">égal</option><option value="distance">pondéré par la distance</option></select>
         </label>
+        <label>Distance
+          <select id="knn-metric"><option value="euclidean">euclidienne</option><option value="manhattan">Manhattan</option></select>
+        </label>
       </div>
       <button class="btn primary" data-train="knn">Entraîner KNN</button>
       <div class="model-result" id="res-knn"></div>
+      <div class="tune-box">
+        <button class="btn" data-tune="knn">Trouver les meilleurs paramètres</button>
+        <div class="tune-result" id="tune-knn"></div>
+      </div>
 
       <details class="kcurve">
         <summary>Choisir k avec la courbe de précision</summary>
@@ -39,6 +46,10 @@
       </div>
       <button class="btn primary" data-train="nb">Entraîner Naïve Bayes</button>
       <div class="model-result" id="res-nb"></div>
+      <div class="tune-box">
+        <button class="btn" data-tune="nb">Trouver les meilleurs paramètres</button>
+        <div class="tune-result" id="tune-nb"></div>
+      </div>
     </article>
 
     <article class="card model">
@@ -51,6 +62,10 @@
       </div>
       <button class="btn primary" data-train="c45">Entraîner C4.5</button>
       <div class="model-result" id="res-c45"></div>
+      <div class="tune-box">
+        <button class="btn" data-tune="c45">Trouver les meilleurs paramètres</button>
+        <div class="tune-result" id="tune-c45"></div>
+      </div>
     </article>
 
     <article class="card model">
@@ -65,6 +80,36 @@
       </div>
       <button class="btn primary" data-train="cart">Entraîner CART</button>
       <div class="model-result" id="res-cart"></div>
+      <div class="tune-box">
+        <button class="btn" data-tune="cart">Trouver les meilleurs paramètres</button>
+        <div class="tune-result" id="tune-cart"></div>
+      </div>
+    </article>
+
+    <article class="card model">
+      <div class="card-head"><h3>Réseau de neurones</h3><span class="chip">perceptron multicouche (MLP)</span></div>
+      <div class="fields-3">
+        <label>Couches cachées (neurones, séparés par des virgules) <input type="text" id="mlp-layers" value="64,32"></label>
+        <label>Activation
+          <select id="mlp-activation"><option value="relu">ReLU</option><option value="tanh">tanh</option><option value="logistic">sigmoïde</option></select>
+        </label>
+        <label>Optimiseur
+          <select id="mlp-solver"><option value="adam">Adam</option><option value="sgd">SGD</option><option value="lbfgs">L-BFGS</option></select>
+        </label>
+        <label>Pas d'apprentissage <input type="number" id="mlp-lr" value="0.01" step="any" min="0"></label>
+        <label>Régularisation L2 (alpha) <input type="number" id="mlp-alpha" value="0.0001" step="any" min="0"></label>
+        <label>Itérations maximum <input type="number" id="mlp-iter" value="300" min="10"></label>
+        <label class="check"><input type="checkbox" id="mlp-early"> Arrêt anticipé</label>
+      </div>
+      <p class="muted small">Les attributs sont standardisés automatiquement (moyenne 0, écart-type 1, calculés sur le train) avant d'entrer dans le réseau.</p>
+      <button class="btn primary" data-train="mlp">Entraîner le réseau</button>
+      <div class="model-result" id="res-mlp"></div>
+      <div class="chart-box" id="loss-box" hidden><canvas id="loss-chart"></canvas></div>
+      <p class="muted small" id="loss-note"></p>
+      <div class="tune-box">
+        <button class="btn" data-tune="mlp">Trouver les meilleurs paramètres</button>
+        <div class="tune-result" id="tune-mlp"></div>
+      </div>
     </article>
   </div>
 {% endblock %}

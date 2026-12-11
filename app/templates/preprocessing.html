@@ -30,35 +30,22 @@
         <p class="muted small">Réduit ensuite la mémoire : entiers et réels plus compacts, texte converti en catégories. Valable dans l'application : un CSV ne garde pas les types, ils sont redevinés à sa lecture.</p>
         <button class="btn primary" id="btn-types">Optimiser les types</button>
         <div id="types-result"></div>
-       <div class="card step" id="type-conversion-card"
-     data-types-url="{{ url_for('preprocessing.column_types') }}">
-
-  <div class="step-head">
-    <h3>Convertir les types</h3>
-  </div>
-
-  <p class="muted small" id="type-conversion-help">
-    Cochez les colonnes à modifier, puis choisissez un type pour chacune.
-  </p>
-
-  <div class="table-wrap">
-    <table>
-      <thead>
-        <tr>
-          <th scope="col">Colonne</th>
-          <th scope="col">Type actuel</th>
-          <th scope="col">Nouveau type</th>
-        </tr>
-      </thead>
-      <tbody id="type-conversion-rows"></tbody>
-    </table>
-  </div>
-
-  <button type="button" class="btn primary" id="btn-convert-types" disabled>
-    Convertir la sélection
-  </button>
-</div>
-       </button>
+        <div class="sep"></div>
+        <details class="manual-types" id="type-conversion-card">
+          <summary>Corriger un type à la main <span class="muted">(optionnel)</span></summary>
+          <p class="muted small">Les deux boutons ci-dessus suffisent en général. À utiliser seulement si une
+            colonne a été mal lue : un code postal lu comme un nombre (à passer en texte), une colonne 0/1 qui
+            veut dire oui/non, une date lue comme du texte. Seuls les types possibles pour chaque colonne sont
+            proposés.</p>
+          <p class="muted small" id="type-conversion-help">Cochez les colonnes à modifier, puis choisissez un type pour chacune.</p>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th scope="col">Colonne</th><th scope="col">Type actuel</th><th scope="col">Nouveau type</th></tr></thead>
+              <tbody id="type-conversion-rows"></tbody>
+            </table>
+          </div>
+          <button type="button" class="btn primary" id="btn-convert-types" disabled>Convertir la sélection</button>
+        </details>
         </div>
 
       <div class="card step before-split">

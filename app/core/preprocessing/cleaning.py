@@ -15,6 +15,8 @@ pour rejouer l'étape sur une nouvelle saisie (page Prédiction).
 """
 import re
 
+import numpy as np
+
 import pandas as pd
 
 # Valeurs interprétées comme booléennes (comparées après strip + minuscules).
@@ -126,8 +128,8 @@ def harmonize_categories(df, mapping=None, columns=None):
     for col, col_map in mapping.items():
         if col not in out.columns:
             continue
-        as_text = out[col].map(lambda v: v if pd.isna(v) else str(v))
-        new = as_text.map(lambda v: v if pd.isna(v) else col_map.get(v, _norm(v)))
+        as_text = out[col].map(lambda v: v if pd.isna(v) else str(v)).astype("object")
+        new = as_text.map(lambda v: v if pd.isna(v) else col_map.get(v, _norm(v))).astype("object")
         changed += int((new.fillna("§") != as_text.fillna("§")).sum())
         out[col] = new
     return out, _info("harmonize_categories", {"mapping": mapping},
@@ -375,6 +377,9 @@ def optimize_types(df, target=None):
             new = pd.to_numeric(s, downcast="integer")
         elif pd.api.types.is_float_dtype(s):
             new = pd.to_numeric(s, downcast="float")
+            # float32 arrondit 7.8 en 7.80000019 : on ne réduit que si aucune valeur ne change.
+            if not np.array_equal(new.to_numpy(dtype="float64"), s.to_numpy(dtype="float64"), equal_nan=True):
+                continue
         elif not pd.api.types.is_numeric_dtype(s) and s.nunique(dropna=True) <= max(1, len(s) // 2):
             new = s.astype("category")
         else:
@@ -388,3 +393,61 @@ def optimize_types(df, target=None):
     info["details"] = {"memory_before_kb": round(before, 1), "memory_after_kb": round(after, 1),
                        "changes": changes}
     return out, info
+
+
+MAX_CATEGORIES = 50
+_DATE = re.compile(r"^\s*(\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4})"
+                   r"([ T]\d{1,2}:\d{2}(:\d{2})?)?\s*$")
+KIND_ORDER = ("int", "float", "str", "category", "bool", "datetime")
+
+
+def current_kind(s):
+    """Type actuel d'une colonne, dans le vocabulaire de la carte « Convertir les types »."""
+    if pd.api.types.is_bool_dtype(s):
+        return "bool"
+    if pd.api.types.is_integer_dtype(s):
+        return "int"
+    if pd.api.types.is_float_dtype(s):
+        return "float"
+    if pd.api.types.is_datetime64_any_dtype(s):
+        return "datetime"
+    if isinstance(s.dtype, pd.CategoricalDtype):
+        return "category"
+    return "str"
+
+
+def allowed_conversions(s):
+    """Types vers lesquels la colonne peut vraiment être convertie, d'après ses valeurs.
+
+    Chaque type est essayé sur les valeurs elles-mêmes : on ne propose que ceux qui
+    réussissent et qui ont un sens (pas de date pour un poids, pas de booléen pour un âge).
+    Le type actuel n'est pas proposé.
+    """
+    now = current_kind(s)
+    values = s.dropna()
+    numeric = pd.api.types.is_numeric_dtype(s) and not pd.api.types.is_bool_dtype(s)
+    allowed = []
+    for kind in KIND_ORDER:
+        if kind == now:
+            continue
+        if kind == "str":
+            ok = True
+        elif kind == "category":
+            ok = values.nunique() <= MAX_CATEGORIES
+        elif kind == "datetime":
+            ok = (not numeric and len(values) > 0
+                  and values.astype(str).str.match(_DATE).all())
+        else:
+            try:
+                _convert_series(s, kind)
+                ok = len(values) > 0
+            except (ValueError, TypeError):
+                ok = False
+        if ok:
+            allowed.append(kind)
+    if "datetime" in allowed:
+        try:
+            pd.to_datetime(values.astype(str), errors="raise", format="mixed", dayfirst=True)
+        except (ValueError, TypeError):
+            allowed.remove("datetime")
+    return allowed

@@ -31,6 +31,7 @@ async function step(btn, name, label, params = {}) {
     undoButton.disabled = false;
   const loggedStep = res.history_step || name;
   if (name === 'split') { state.split = true; state.splitInfo = { n_train: res.n_train, n_test: res.n_test }; }
+  if (res.models_invalidated || POST_SPLIT.includes(name) || name === 'split') { state.trained = {}; state.tuned = {}; }
     state.log.push({
     step: loggedStep,
     label,
@@ -100,7 +101,7 @@ function updateConversionButton() {
 function renderTypeRows(columns, locked) {
   conversionRows.replaceChildren();
 
-  for (const { name, dtype } of columns) {
+  for (const { name, dtype, allowed } of columns) {
     const row = conversionRows.insertRow();
 
     const label = document.createElement('label');
@@ -117,8 +118,13 @@ function renderTypeRows(columns, locked) {
     select.setAttribute('aria-label', `Nouveau type pour ${name}`);
     select.add(new Option('Choisir un type…', ''));
 
-    for (const [value, title] of conversionKinds) {
+    const possible = conversionKinds.filter(([value]) => !allowed || allowed.includes(value));
+    for (const [value, title] of possible) {
       select.add(new Option(title, value));
+    }
+    if (!possible.length) {
+      checkbox.disabled = true;
+      select.options[0].text = 'Aucune conversion possible';
     }
 
     select.disabled = true;
@@ -147,13 +153,8 @@ async function refreshConversionTypes() {
   }
 
   try {
-    const url = $('#type-conversion-card').dataset.typesUrl;
-    const response = await fetch(url, { cache: 'no-store' });
-    const data = await response.json();
-
-    if (!response.ok || !Array.isArray(data.columns)) {
-      throw new Error(data.error || 'Impossible de charger les types.');
-    }
+    const data = await API.columnTypes();
+    if (!Array.isArray(data.columns)) throw new Error('Impossible de charger les types.');
 
     // Une réponse plus ancienne peut arriver après un nouvel import ou une annulation.
     if (requestId === typeRequest) renderTypeRows(data.columns, data.locked);
@@ -330,6 +331,7 @@ undoButton.addEventListener('click', () => run(async () => {
         ? { n_train: res.n_train, n_test: res.n_test }
         : null,
       trained: {},
+      tuned: {},
     });
 
     applyInfo(res);
@@ -354,7 +356,7 @@ $('#btn-reset').addEventListener('click', () => run(async () => {
   const res = await API.preprocess('reset');
 
   undoButton.disabled = true;
-  Object.assign(state, { split: false, splitInfo: null, post: null, trained: {}, log: [] });
+  Object.assign(state, { split: false, splitInfo: null, post: null, trained: {}, tuned: {}, log: [] });
 
   applyInfo(res);
   renderLog();
