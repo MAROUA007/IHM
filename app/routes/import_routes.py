@@ -14,6 +14,13 @@ def index():
     return render_template("import.html", active="import_data", has_data=has_data())
 
 
+@bp.route("/reset", methods=["POST"])
+def reset():
+    """Oublie tout le travail de la session (appelé quand la page est rechargée)."""
+    reset_state()
+    return ok(message="Session remise à zéro")
+
+
 @bp.route("/sheets", methods=["POST"])
 def sheets():
     """Feuilles d'un classeur Excel, pour laisser choisir laquelle importer."""

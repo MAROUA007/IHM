@@ -1,5 +1,5 @@
-def add_step(state, step, params, apply=None, fitted=None):
-    state["history"].append({"step": step, "params": params, "apply": apply})
+def add_step(state, step, params, apply=None, fitted=None, summary=None):
+    state["history"].append({"step": step, "params": params, "apply": apply, "summary": summary})
     if fitted is not None:
         state["transformers"][step] = fitted
 
