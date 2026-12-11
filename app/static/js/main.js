@@ -23,7 +23,7 @@ async function postForm(url, formData) {
 const $  = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 
-const MODEL_NAMES = { knn: 'KNN', nb: 'Naïve Bayes', c45: 'C4.5', cart: 'CART' };
+const MODEL_NAMES = { knn: 'KNN', nb: 'Naïve Bayes', c45: 'C4.5', cart: 'CART', mlp: 'Réseau de neurones' };
 const METRICS = [
   ['accuracy', 'Accuracy'], ['precision', 'Précision'], ['recall', 'Rappel'], ['f1', 'F1-score'], ['roc_auc', 'ROC AUC'],
 ];

@@ -73,8 +73,8 @@ mode, etc.) et quand les utiliser.
 3. Encodage des attributs catégoriels : label encoding, one-hot encoding, ordinal encoding, et choix
 selon l'algorithme.
 4. Valeurs aberrantes (outliers) : détection (IQR, z-score, boxplot), analyse, traitement.
-5. Algorithmes de classification : KNN, Naive Bayes, C4.5 et CART (principe, hyperparamètres, forces et
-limites, prétraitement nécessaire, différences entre C4.5 et CART).
+5. Algorithmes de classification : KNN, Naive Bayes, C4.5, CART et réseau de neurones MLP (principe,
+hyperparamètres, forces et limites, prétraitement nécessaire, différences entre C4.5 et CART).
 6. Interprétation des résultats : matrice de confusion, accuracy, précision, rappel, F1-score,
 courbe ROC/AUC, sur/sous-apprentissage, comparaison des modèles.
 

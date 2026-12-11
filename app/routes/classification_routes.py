@@ -66,6 +66,13 @@ def train():
         res["depth_curve"] = evaluation.depth_curve(
             build, X_train, y_train, X_test, y_test, min(full_depth, MAX_DEPTH_CURVE))
 
+    if name == "mlp":
+        # loss_curve_ n'existe pas avec le solveur lbfgs
+        net = model.named_steps["mlp"]
+        res["loss_curve"] = [round(float(v), 5) for v in getattr(net, "loss_curve_", [])]
+        res["n_iter"] = int(net.n_iter_)
+        res["converged"] = bool(model.converged_)
+
     state["models"][name] = model
     state["results"][name] = ev["metrics"]
     return ok(**res)

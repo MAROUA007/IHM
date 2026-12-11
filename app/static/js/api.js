@@ -568,7 +568,7 @@ const MockServer = (() => {
       if (!target) throw new Error("Définissez d'abord la colonne cible.");
       if (!split) throw new Error("Effectuez d'abord la séparation train / test.");
       const classes = counts(target).map((c) => c.value);
-      const base = { knn: 0.80, nb: 0.70, c45: 0.88, cart: 0.93 }[b.model];
+      const base = { knn: 0.80, nb: 0.70, c45: 0.88, cart: 0.93, mlp: 0.90 }[b.model];
       const nTest = data.length - Math.round(data.length * trainRatio);
       const cm = confusion(classes, nTest, Math.min(0.98, base + (rand() - 0.5) * 0.06));
       const auc = round(Math.min(0.99, cm.accuracy + 0.05), 3);
@@ -579,6 +579,10 @@ const MockServer = (() => {
         roc_image: svgRoc(auc),
       };
       if (b.model === 'c45' || b.model === 'cart') res.tree_image = svgTree(b.model === 'c45' ? 'Arbre C4.5' : 'Arbre CART');
+      if (b.model === 'mlp') {
+        res.loss_curve = Array.from({ length: 60 }, (_, i) => round(0.9 * Math.exp(-i / 14) + 0.08 + (rand() - 0.5) * 0.01, 5));
+        res.n_iter = 60; res.converged = true;
+      }
       return res;
     },
 
@@ -594,7 +598,7 @@ const MockServer = (() => {
 
     'POST /evaluation/cross-validate': (b) => {
       if (!split) throw new Error("Effectuez d'abord la séparation train / test.");
-      const base = { knn: 0.80, nb: 0.70, c45: 0.88, cart: 0.93 };
+      const base = { knn: 0.80, nb: 0.70, c45: 0.88, cart: 0.93, mlp: 0.90 };
       const results = {};
       (b.models || []).forEach((m) => {
         const scores = Array.from({ length: 5 }, () => round(base[m] + (rand() - 0.5) * 0.08, 4));

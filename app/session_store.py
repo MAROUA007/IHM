@@ -26,7 +26,7 @@ DEFAULTS = {
     "X_test": None,
     "y_train": None,
     "y_test": None,
-    "models": {},          # {"KNN": model, "NB": model, "C4.5": model, "CART": model}
+    "models": {},          # {"KNN": model, "NB": model, "C4.5": model, "CART": model, "MLP": model}
     "results": {},         # {"KNN": {"accuracy": ..., "f1": ...}, ...}
 }
 

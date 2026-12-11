@@ -8,6 +8,9 @@ function collectParams(model) {
                           min_gain_ratio: num('#c45-min-gain'), pruning: $('#c45-prune').checked };
     case 'cart': return { criterion: $('#cart-criterion').value, max_depth: num('#cart-depth') || null,
                           min_samples_split: num('#cart-min-split'), min_samples_leaf: num('#cart-min-leaf') };
+    case 'mlp':  return { hidden_layers: $('#mlp-layers').value.trim(), activation: $('#mlp-activation').value,
+                          solver: $('#mlp-solver').value, learning_rate: num('#mlp-lr'), alpha: num('#mlp-alpha'),
+                          max_iter: num('#mlp-iter'), early_stopping: $('#mlp-early').checked };
   }
 }
 
@@ -16,6 +19,26 @@ function renderModelResult(model) {
   $(`#res-${model}`).innerHTML = `<div><b>${pct(m.accuracy)}</b>accuracy</div><div><b>${fmt(m.f1)}</b>F1</div>
     <div><b>${m.roc_auc != null ? fmt(m.roc_auc) : '—'}</b>ROC AUC</div>
     <a class="btn small" href="/evaluation/?model=${model}">Voir le détail</a>`;
+  if (model === 'mlp') renderLossCurve(state.trained[model]);
+}
+
+function renderLossCurve(r) {
+  const curve = r.loss_curve || [];
+  $('#loss-box').hidden = !curve.length;
+  $('#loss-note').textContent = '';
+  if (!r.n_iter) return;
+  $('#loss-note').textContent = r.converged
+    ? `Convergence atteinte en ${r.n_iter} itérations.`
+    : `Pas de convergence après ${r.n_iter} itérations : augmentez le nombre maximum d'itérations.`;
+  if (!curve.length) return;  // solveur L-BFGS : pas de courbe
+  drawChart('loss-chart', {
+    type: 'line',
+    data: { labels: curve.map((_, i) => i + 1), datasets: [{ data: curve, borderColor: COLORS.num, borderWidth: 2.5,
+      pointRadius: 0, tension: .3 }] },
+    options: { maintainAspectRatio: false, plugins: { legend: { display: false } },
+      scales: { x: { title: { display: true, text: 'itération (epoch)' }, grid: { display: false }, border: { display: false } },
+                y: { title: { display: true, text: 'loss (entropie croisée)' }, grid: { color: COLORS.rule }, border: { display: false } } } },
+  });
 }
 
 $$('[data-train]').forEach((btn) => btn.addEventListener('click', () => run(async () => {

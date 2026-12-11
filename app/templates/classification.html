@@ -66,6 +66,28 @@
       <button class="btn primary" data-train="cart">Entraîner CART</button>
       <div class="model-result" id="res-cart"></div>
     </article>
+
+    <article class="card model">
+      <div class="card-head"><h3>Réseau de neurones</h3><span class="chip">perceptron multicouche (MLP)</span></div>
+      <div class="fields-3">
+        <label>Couches cachées (neurones, séparés par des virgules) <input type="text" id="mlp-layers" value="64,32"></label>
+        <label>Activation
+          <select id="mlp-activation"><option value="relu">ReLU</option><option value="tanh">tanh</option><option value="logistic">sigmoïde</option></select>
+        </label>
+        <label>Optimiseur
+          <select id="mlp-solver"><option value="adam">Adam</option><option value="sgd">SGD</option><option value="lbfgs">L-BFGS</option></select>
+        </label>
+        <label>Pas d'apprentissage <input type="number" id="mlp-lr" value="0.01" step="any" min="0"></label>
+        <label>Régularisation L2 (alpha) <input type="number" id="mlp-alpha" value="0.0001" step="any" min="0"></label>
+        <label>Itérations maximum <input type="number" id="mlp-iter" value="300" min="10"></label>
+        <label class="check"><input type="checkbox" id="mlp-early"> Arrêt anticipé</label>
+      </div>
+      <p class="muted small">Les attributs sont standardisés automatiquement (moyenne 0, écart-type 1, calculés sur le train) avant d'entrer dans le réseau.</p>
+      <button class="btn primary" data-train="mlp">Entraîner le réseau</button>
+      <div class="model-result" id="res-mlp"></div>
+      <div class="chart-box" id="loss-box" hidden><canvas id="loss-chart"></canvas></div>
+      <p class="muted small" id="loss-note"></p>
+    </article>
   </div>
 {% endblock %}
 
