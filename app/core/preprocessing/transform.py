@@ -37,6 +37,33 @@ DEFAULT_MAX_DROP_PERCENT = 5.0
 MAX_OUTLIER_EXAMPLES = 8
 
 
+def numeric_features(X):
+    """Attributs numériques (hors booléens)."""
+    return [c for c in X.columns
+            if pd.api.types.is_numeric_dtype(X[c]) and not pd.api.types.is_bool_dtype(X[c])]
+
+
+def categorical_features(X):
+    """Attributs non numériques (hors booléens)."""
+    return [c for c in X.columns
+            if not pd.api.types.is_numeric_dtype(X[c]) and not pd.api.types.is_bool_dtype(X[c])]
+
+
+def iqr_bounds(s, factor=DEFAULT_IQR_FACTOR):
+    """Quartiles et bornes de la règle des boxplots (Q1 - k*IQR, Q3 + k*IQR).
+
+    Utilisé par la page Explorer (boxplots) et par le traitement des outliers.
+    Retourne None si la série est vide.
+    """
+    s = pd.Series(s).dropna()
+    if s.empty:
+        return None
+    q1, q3 = float(s.quantile(0.25)), float(s.quantile(0.75))
+    iqr = q3 - q1
+    return {"q1": q1, "q3": q3, "iqr": iqr,
+            "low": q1 - factor * iqr, "high": q3 + factor * iqr}
+
+
 def _choice(params, key, default, allowed):
     value = params.get(key, default)
     if value not in allowed:
@@ -151,7 +178,10 @@ def detect_outliers(X_train, X_test=None, columns=None, factor=DEFAULT_IQR_FACTO
         n_test = None
         if X_test is not None and col in X_test:
             n_test = int(((X_test[col] < low) | (X_test[col] > high)).sum())
-        rows.append({"column": col, "low": round(low, 4), "high": round(high, 4),
+        q1, q3 = X_train[col].dropna().quantile([0.25, 0.75])
+        rows.append({"column": col, "q1": round(float(q1), 4), "q3": round(float(q3), 4),
+                     "iqr": round(float(q3 - q1), 4),
+                     "low": round(low, 4), "high": round(high, 4),
                      "n_train": int(len(out)),
                      "percent_train": round(len(out) / n * 100, 1) if n else 0.0,
                      "n_test": n_test,
