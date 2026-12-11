@@ -128,8 +128,8 @@ def harmonize_categories(df, mapping=None, columns=None):
     for col, col_map in mapping.items():
         if col not in out.columns:
             continue
-        as_text = out[col].map(lambda v: v if pd.isna(v) else str(v))
-        new = as_text.map(lambda v: v if pd.isna(v) else col_map.get(v, _norm(v)))
+        as_text = out[col].map(lambda v: v if pd.isna(v) else str(v)).astype("object")
+        new = as_text.map(lambda v: v if pd.isna(v) else col_map.get(v, _norm(v))).astype("object")
         changed += int((new.fillna("§") != as_text.fillna("§")).sum())
         out[col] = new
     return out, _info("harmonize_categories", {"mapping": mapping},
