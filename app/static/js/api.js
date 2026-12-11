@@ -44,6 +44,8 @@ const API = {
   outliersPreview: (factor, columns = []) =>
     request('GET', `/preprocessing/outliers/preview?factor=${factor}&columns=${columns.map(encodeURIComponent).join(',')}`),
   kCurve:      (params)        => request('POST', '/classification/k-curve', params),
+  tune:        (model)         => request('POST', '/classification/tune', { model }),
+  columnTypes: ()              => request('GET',  '/preprocessing/column-types'),
   train:       (model, params) => request('POST', '/classification/train', { model, params }),
   schema:      ()              => request('GET',  '/prediction/schema'),
   predict:     (model, values) => request('POST', '/prediction/predict', { model, values }),
@@ -430,6 +432,25 @@ const MockServer = (() => {
 
     'GET /preprocessing/categories': (_, q) => ({ column: q.column, values: counts(q.column), missing: data.length - nonNull(q.column).length }),
 
+    'GET /preprocessing/column-types': () => {
+      needData();
+      const kind = (c) => (isNum(c) ? (nonNull(c).every(Number.isInteger) ? 'int64' : 'float64') : 'object');
+      const isDate = (v) => /^\s*(\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4})/.test(String(v));
+      const allowed = (c) => {
+        const v = nonNull(c), distinct = new Set(v.map((x) => String(x).trim().toLowerCase()));
+        const bools = ['1', '0', 'yes', 'no', 'y', 'n', 'true', 'false', 'oui', 'non', 'vrai', 'faux'];
+        const now = kind(c) === 'object' ? 'str' : kind(c).startsWith('int') ? 'int' : 'float';
+        const ok = {
+          int: v.every((x) => Number.isInteger(Number(x))), float: v.every((x) => !Number.isNaN(Number(x))),
+          str: true, category: distinct.size <= 50,
+          bool: [...distinct].every((x) => bools.includes(x)),
+          datetime: !isNum(c) && v.length > 0 && v.every(isDate),
+        };
+        return ['int', 'float', 'str', 'category', 'bool', 'datetime'].filter((k) => k !== now && ok[k]);
+      };
+      return { columns: cols().filter((c) => c !== target).map((c) => ({ name: c, dtype: kind(c), allowed: allowed(c) })), locked: split };
+    },
+
     'POST /preprocessing/:step': (b, _, step) => {
       needData();
       if (['missing', 'outliers', 'encoding', 'normalization'].includes(step) && !split)
@@ -548,9 +569,42 @@ const MockServer = (() => {
           data = clone(original); split = false; encoded = false;
           return info({ message: 'Dataset réinitialisé' });
 
+        case 'convert_types': {
+          const types = b.types || {};
+          Object.entries(types).forEach(([c, kind]) => {
+            data.forEach((r) => {
+              if (isNull(r[c])) return;
+              if (kind === 'int' || kind === 'float') {
+                const v = Number(String(r[c]).replace(/^["']|["']$/g, '').trim());
+                if (Number.isNaN(v)) throw new Error(`conversion de '${c}' en ${kind} impossible`);
+                r[c] = kind === 'int' ? Math.round(v) : v;
+              } else {
+                r[c] = String(r[c]);
+              }
+            });
+          });
+          return info({ message: `${Object.keys(types).length} colonne(s) convertie(s)` });
+        }
+
         default:
           throw new Error(`Étape inconnue : ${step}`);
       }
+    },
+
+    'POST /classification/tune': (b) => {
+      if (!split) throw new Error("Effectuez d'abord la séparation train / test.");
+      const best = {
+        knn: { k: 15, weights: 'uniform', metric: 'euclidean' },
+        nb: { variant: 'gaussian', smoothing: 0.1 },
+        c45: { max_depth: 5, min_samples_split: 30, min_gain_ratio: 0.005, pruning: false },
+        cart: { criterion: 'gini', max_depth: 4, min_samples_split: 2, min_samples_leaf: 10 },
+        mlp: { hidden_layers: '32', activation: 'relu', alpha: 0.01, solver: 'adam', learning_rate: 0.01, max_iter: 300, early_stopping: true },
+      }[b.model];
+      const base = { knn: 0.80, nb: 0.74, c45: 0.90, cart: 0.93, mlp: 0.91 }[b.model];
+      const top = Array.from({ length: 5 }, (_, i) => ({ params: best, mean: round(base - i * 0.006, 4), std: round(0.01 + rand() * 0.02, 4) }));
+      return { model: b.model, best_params: best, best_score: top[0].mean, best_std: top[0].std, top,
+               n_combinations: { knn: 124, nb: 10, c45: 96, cart: 64, mlp: 36 }[b.model], folds: 5,
+               grid: 'grille de démonstration', seconds: 0.1 };
     },
 
     'POST /classification/k-curve': (b) => {
@@ -568,7 +622,7 @@ const MockServer = (() => {
       if (!target) throw new Error("Définissez d'abord la colonne cible.");
       if (!split) throw new Error("Effectuez d'abord la séparation train / test.");
       const classes = counts(target).map((c) => c.value);
-      const base = { knn: 0.80, nb: 0.70, c45: 0.88, cart: 0.93 }[b.model];
+      const base = { knn: 0.80, nb: 0.70, c45: 0.88, cart: 0.93, mlp: 0.90 }[b.model];
       const nTest = data.length - Math.round(data.length * trainRatio);
       const cm = confusion(classes, nTest, Math.min(0.98, base + (rand() - 0.5) * 0.06));
       const auc = round(Math.min(0.99, cm.accuracy + 0.05), 3);
@@ -579,6 +633,10 @@ const MockServer = (() => {
         roc_image: svgRoc(auc),
       };
       if (b.model === 'c45' || b.model === 'cart') res.tree_image = svgTree(b.model === 'c45' ? 'Arbre C4.5' : 'Arbre CART');
+      if (b.model === 'mlp') {
+        res.loss_curve = Array.from({ length: 60 }, (_, i) => round(0.9 * Math.exp(-i / 14) + 0.08 + (rand() - 0.5) * 0.01, 5));
+        res.n_iter = 60; res.converged = true;
+      }
       return res;
     },
 
@@ -594,7 +652,7 @@ const MockServer = (() => {
 
     'POST /evaluation/cross-validate': (b) => {
       if (!split) throw new Error("Effectuez d'abord la séparation train / test.");
-      const base = { knn: 0.80, nb: 0.70, c45: 0.88, cart: 0.93 };
+      const base = { knn: 0.80, nb: 0.70, c45: 0.88, cart: 0.93, mlp: 0.90 };
       const results = {};
       (b.models || []).forEach((m) => {
         const scores = Array.from({ length: 5 }, () => round(base[m] + (rand() - 0.5) * 0.08, 4));
@@ -622,6 +680,26 @@ const MockServer = (() => {
     },
   };
 
+  const UNDO_KEY = 'dm-mock-undo', STEPS_KEY = 'dm-mock-steps';
+  const readJSON = (k, d) => { try { return JSON.parse(sessionStorage.getItem(k) || 'null') ?? d; } catch { return d; } };
+  const writeJSON = (k, v) => { try { sessionStorage.setItem(k, JSON.stringify(v)); } catch { /* plein */ } };
+  function clearUndo() { writeJSON(UNDO_KEY, []); writeJSON(STEPS_KEY, []); }
+  function pushUndo(snap, step) {
+    const steps = readJSON(STEPS_KEY, []);
+    writeJSON(UNDO_KEY, [...readJSON(UNDO_KEY, []), { ...snap, stepsBefore: steps }].slice(-5));
+    writeJSON(STEPS_KEY, [...steps, step]);
+  }
+  function undoStep() {
+    const stack = readJSON(UNDO_KEY, []);
+    if (!stack.length) throw new Error('Aucune étape à annuler.');
+    const last = stack.pop();
+    data = last.data; split = last.split; trainRatio = last.trainRatio; encoded = last.encoded;
+    writeJSON(UNDO_KEY, stack); writeJSON(STEPS_KEY, last.stepsBefore);
+    const nTrain = Math.round(data.length * trainRatio);
+    return info({ message: 'Dernière étape annulée.', can_undo: stack.length > 0, history_steps: last.stepsBefore,
+                  split, n_train: split ? nTrain : null, n_test: split ? data.length - nTrain : null });
+  }
+
   return {
     async handle(method, path, body) {
       await wait(250);
@@ -631,7 +709,15 @@ const MockServer = (() => {
       if (method === 'POST' && p.startsWith('/preprocessing/')) { step = p.split('/').pop(); key = 'POST /preprocessing/:step'; }
       const fn = routes[key];
       if (!fn) throw new Error(`Route mock inconnue : ${key}`);
+      let snap = null;
+      if (key === 'POST /import/upload') clearUndo();
+      if (key === 'POST /preprocessing/:step') {
+        if (step === 'undo') { const r = undoStep(); save(); return clone(r); }
+        if (step === 'reset') clearUndo();
+        else if (step !== 'analyze') snap = { data: clone(data), split, trainRatio, encoded };
+      }
       const res = clone(await fn(body, q, step));
+      if (snap) { pushUndo(snap, step); res.can_undo = true; }
       if (method !== 'GET' && !save() && key === 'POST /import/upload')
         throw new Error('Fichier trop gros pour le mode démo : il ne tiendrait pas entre deux pages. Branchez le backend Flask (MOCK: false).');
       return res;

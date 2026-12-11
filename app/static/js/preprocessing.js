@@ -1,3 +1,18 @@
+const undoButton = $('#btn-undo');
+
+const journalEntries = {
+  types: ['Types optimisés', 'btn-types'],
+  convert_types: ['Types convertis', 'btn-convert-types'],
+  drop_attributes: ['Attributs retirés', 'btn-drop'],
+  duplicates: ['Doublons supprimés', 'btn-dups'],
+  standardize: ['Catégories harmonisées', 'btn-std-apply'],
+  split: ['Jeu coupé en train et test', 'btn-split'],
+  missing: ['Valeurs manquantes complétées', 'btn-missing'],
+  outliers: ['Outliers traités', 'btn-outliers'],
+  encoding: ['Catégories encodées', 'btn-encode'],
+  normalization: ['Attributs normalisés', 'btn-norm'],
+};
+
 function renderLog() {
   $('#log-count').textContent = state.log.length;
   $('#pipeline-log').innerHTML = state.log.length
@@ -12,12 +27,17 @@ const num = (v) => (typeof v === 'number' ? v.toLocaleString('fr-FR', { maximumF
 
 async function step(btn, name, label, params = {}) {
   const res = await API.preprocess(name, params);
-  if (name === 'split') {
-    state.split = true; state.splitInfo = { n_train: res.n_train, n_test: res.n_test };
-    state.log = state.log.filter((l) => !l.post);
-  }
-  if (POST_SPLIT.includes(name) || name === 'split') state.trained = {};
-  state.log.push({ label, msg: res.message || 'Fait.', btn: btn.id, post: POST_SPLIT.includes(name) });
+
+    undoButton.disabled = false;
+  const loggedStep = res.history_step || name;
+  if (name === 'split') { state.split = true; state.splitInfo = { n_train: res.n_train, n_test: res.n_test }; }
+  if (res.models_invalidated || POST_SPLIT.includes(name) || name === 'split') { state.trained = {}; state.tuned = {}; }
+    state.log.push({
+    step: loggedStep,
+    label,
+    msg: res.message || 'Fait.',
+    btn: btn.id,});
+
   applyInfo(res);
   renderLog();
   toast(`${label}. ${res.message || ''}`);
@@ -52,6 +72,119 @@ $('#btn-types').addEventListener('click', (e) => run(async () => {
     ${d.changes.map((c) => `<tr><td>${esc(c.column)}</td><td>${esc(c.before)}</td><td><strong>${esc(c.after)}</strong></td></tr>`).join('')}
     </tbody></table></div>`;
 }));
+
+const conversionKinds = [
+  ['int', 'Entier'],
+  ['float', 'Décimal'],
+  ['str', 'Texte'],
+  ['category', 'Catégorie'],
+  ['bool', 'Booléen'],
+  ['datetime', 'Date'],
+];
+
+const conversionRows = $('#type-conversion-rows');
+const conversionButton = $('#btn-convert-types');
+const conversionHelp = $('#type-conversion-help');
+
+let typeRequest = 0;
+
+function updateConversionButton() {
+  const checked = [...conversionRows.querySelectorAll('input:checked')];
+  const ready = checked.every(input => input.closest('tr').querySelector('select').value);
+
+  conversionButton.disabled = checked.length === 0 || !ready;
+  conversionButton.textContent = checked.length
+    ? `Convertir ${checked.length} colonne${checked.length > 1 ? 's' : ''}`
+    : 'Convertir la sélection';
+}
+
+function renderTypeRows(columns, locked) {
+  conversionRows.replaceChildren();
+
+  for (const { name, dtype, allowed } of columns) {
+    const row = conversionRows.insertRow();
+
+    const label = document.createElement('label');
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.value = name;
+    checkbox.disabled = locked;
+    label.append(checkbox, document.createTextNode(` ${name}`));
+    row.insertCell().append(label);
+
+    row.insertCell().textContent = dtype;
+
+    const select = document.createElement('select');
+    select.setAttribute('aria-label', `Nouveau type pour ${name}`);
+    select.add(new Option('Choisir un type…', ''));
+
+    const possible = conversionKinds.filter(([value]) => !allowed || allowed.includes(value));
+    for (const [value, title] of possible) {
+      select.add(new Option(title, value));
+    }
+    if (!possible.length) {
+      checkbox.disabled = true;
+      select.options[0].text = 'Aucune conversion possible';
+    }
+
+    select.disabled = true;
+    row.insertCell().append(select);
+  }
+
+  conversionHelp.textContent = locked
+    ? 'La conversion des types se fait avant la séparation train/test.'
+    : 'Cochez les colonnes à modifier, puis choisissez un type pour chacune.';
+
+  if (!columns.length) {
+    conversionHelp.textContent = 'Aucune colonne disponible pour la conversion.';
+  }
+
+  updateConversionButton();
+}
+
+async function refreshConversionTypes() {
+  const requestId = ++typeRequest;
+  conversionRows.replaceChildren();
+  updateConversionButton();
+
+  if (!state.columns?.length) {
+    conversionHelp.textContent = 'Importez un dataset pour afficher ses colonnes.';
+    return;
+  }
+
+  try {
+    const data = await API.columnTypes();
+    if (!Array.isArray(data.columns)) throw new Error('Impossible de charger les types.');
+
+    // Une réponse plus ancienne peut arriver après un nouvel import ou une annulation.
+    if (requestId === typeRequest) renderTypeRows(data.columns, data.locked);
+  } catch (err) {
+    if (requestId === typeRequest) conversionHelp.textContent = err.message;
+  }
+}
+
+conversionRows.addEventListener('change', (event) => {
+  if (event.target.matches('input[type="checkbox"]')) {
+    const select = event.target.closest('tr').querySelector('select');
+    select.disabled = !event.target.checked;
+  }
+  updateConversionButton();
+});
+
+conversionButton.addEventListener('click', () => run(async () => {
+  const checked = [...conversionRows.querySelectorAll('input:checked')];
+  const types = Object.fromEntries(checked.map(input => [
+    input.value,
+    input.closest('tr').querySelector('select').value,
+  ]));
+
+  if (!checked.length || Object.values(types).some(kind => !kind)) {
+    throw new Error('Choisissez un type pour chaque colonne cochée.');
+  }
+
+  await step(conversionButton, 'convert_types', 'Types convertis', { types });
+}));
+
 
 $('#btn-analyze').addEventListener('click', () => run(async () => {
   const res = await API.preprocess('analyze', {
@@ -172,10 +305,59 @@ $('#btn-encode').addEventListener('click', (e) => run(() => {
 }));
 $('#btn-norm').addEventListener('click', (e) => run(() => step(e.target, 'normalization', 'Attributs normalisés', { method: $('#norm-method').value })));
 
+undoButton.addEventListener('click', () => run(async () => {
+  undoButton.disabled = true;
+
+  try {
+    const res = await API.preprocess('undo');
+
+    // On conserve les détails des entrées encore présentes dans le journal.
+    const previousLog = state.log.slice(0, -1);
+
+    state.log = res.history_steps.map((name, index) => {
+      const previous = previousLog[index];
+      if (previous?.step === name) return previous;
+
+      const [label, btn] = journalEntries[name] || [
+        name.replace(/[_-]/g, ' '),
+        null,
+      ];
+      return { step: name, label, msg: '', btn };
+    });
+
+    Object.assign(state, {
+      split: res.split,
+      splitInfo: res.split
+        ? { n_train: res.n_train, n_test: res.n_test }
+        : null,
+      trained: {},
+      tuned: {},
+    });
+
+    applyInfo(res);
+    renderLog();
+
+    ['#types-result', '#suggest-list', '#std-table'].forEach((selector) => {
+      $(selector).innerHTML = '';
+    });
+    $('#std-actions').hidden = true;
+
+    undoButton.disabled = !res.can_undo;
+    toast(res.message);
+  } catch (err) {
+    undoButton.disabled = false;
+    throw err;
+  }
+}));
+
+
 $('#btn-reset').addEventListener('click', () => run(async () => {
   if (!confirm('Revenir au fichier importé ? Tous les traitements seront annulés.')) return;
   const res = await API.preprocess('reset');
-  Object.assign(state, { split: false, splitInfo: null, post: null, trained: {}, log: [] });
+
+  undoButton.disabled = true;
+  Object.assign(state, { split: false, splitInfo: null, post: null, trained: {}, tuned: {}, log: [] });
+
   applyInfo(res);
   renderLog();
   ['#types-result', '#suggest-list', '#std-table', '#numtext-result', '#out-preview'].forEach((s) => ($(s).innerHTML = ''));
@@ -185,6 +367,7 @@ $('#btn-reset').addEventListener('click', () => run(async () => {
 
 PAGE.refresh = () => {
   const feat = (arr) => arr.filter((c) => c !== state.target);
+  refreshConversionTypes();
   fillSelect($('#drop-manual'), feat(state.columns));
   fillSelect($('#std-col'), state.categorical);
   fillSelect($('#out-cols'), postCols('numeric'));

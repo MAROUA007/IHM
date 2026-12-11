@@ -26,8 +26,12 @@ DEFAULTS = {
     "X_test": None,
     "y_train": None,
     "y_test": None,
-    "models": {},          # {"KNN": model, "NB": model, "C4.5": model, "CART": model}
+    "models": {},          # {"KNN": model, "NB": model, "C4.5": model, "CART": model, "MLP": model}
     "results": {},         # {"KNN": {"accuracy": ..., "f1": ...}, ...}
+    "eval_details": {},    # {"knn": {"params", "confusion_matrix", "best_depth"}} (pour l'assistant)
+    "cv": {},              # résultats de la validation croisée par modèle
+    "k_curve": None,       # dernier résultat de la courbe de k
+    "tuning": {},          # recherche des meilleurs paramètres, par modèle
 }
 
 _STORE = {}

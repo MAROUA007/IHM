@@ -78,6 +78,7 @@ $('#btn-target').addEventListener('click', () => run(async () => {
   const res = await API.setTarget(t);
   state.target = t;
   state.trained = {};
+  state.tuned = {};
   applyInfo(res);
   toast(`Cible définie : ${t}${res.classes ? `, ${res.classes.length} classes` : ''}.`);
   $('#target-warn').hidden = true;

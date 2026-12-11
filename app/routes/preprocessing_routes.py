@@ -11,14 +11,54 @@ from app.core.preprocessing.history import add_step
 from app.core.split import split_data
 from app.session_store import get_state, has_data
 from app.utils import df_info, error, not_ready, ok, require_data
+from copy import deepcopy
 
 bp = Blueprint("preprocessing", __name__, url_prefix="/preprocessing")
 
+UNDO_LIMIT = 5
+UNDO_FIELDS = (
+    "df", "history", "transformers",
+    "X_train", "X_test", "y_train", "y_test",
+)
+
+
+def _undo_stack(state):
+    stack = state.setdefault("preprocessing_undo", [])
+
+    # Un autre fichier ou une autre cible démarre un nouvel historique.
+    if stack and (
+        stack[-1]["raw"] is not state["df_raw"]
+        or stack[-1]["target"] != state["target"]
+        or stack[-1]["history_after"] != state["history"]
+    ):
+        stack.clear()
+
+    return stack
+
+
+def _snapshot(state):
+    return deepcopy({key: state[key] for key in UNDO_FIELDS})
+
+
+def _remember_step(stack, state, before):
+    stack.append({
+        "before": before,
+        "raw": state["df_raw"],
+        "target": state["target"],
+        "history_after": deepcopy(state["history"]),
+    })
+    del stack[:-UNDO_LIMIT]
 
 @bp.route("/")
 def index():
-    return render_template("preprocessing.html", active="preprocessing", has_data=has_data(),
-                           needs_data=True)
+    loaded = has_data()
+    return render_template(
+        "preprocessing.html",
+        active="preprocessing",
+        has_data=loaded,
+        needs_data=True,
+        can_undo=loaded and bool(_undo_stack(get_state())),
+    )
 
 
 @bp.route("/categories")
@@ -77,10 +117,52 @@ def run_step(step):
     handler = STEPS.get(step)
     if handler is None:
         return not_ready(f"L'étape « {step} »")
+
+    state = get_state()
+    params = request.get_json(silent=True) or {}
+
     try:
-        return handler(get_state(), request.get_json(silent=True) or {})
+        if step == "analyze":
+            return handler(state, params)
+
+        if step == "reset":
+            response = handler(state, params)
+            state.pop("preprocessing_undo", None)
+            return response
+
+        stack = _undo_stack(state)
+        before = _snapshot(state)
+        response = handler(state, params)
+        _remember_step(stack, state, before)
+        return response
     except ValueError as e:
         return error(str(e))
+
+
+@bp.route("/undo", methods=["POST"])
+@require_data
+def undo():
+    state = get_state()
+    stack = _undo_stack(state)
+    if not stack:
+        return error("Aucune étape à annuler.")
+
+    before = stack[-1]["before"]
+    split = before["X_train"] is not None
+
+    response = ok(**df_info(
+        before["df"],
+        message="Dernière étape annulée.",
+        can_undo=len(stack) > 1,
+        history_steps=[entry["step"] for entry in before["history"]],
+        split=split,
+        n_train=len(before["X_train"]) if split else None,
+        n_test=len(before["X_test"]) if split else None,
+    ))
+
+    state.update(before, models={}, results={}, eval_details={}, cv={}, k_curve=None, tuning={})
+    stack.pop()
+    return response
 
 
 def _before_split(state):
@@ -91,8 +173,13 @@ def _before_split(state):
 
 def _save(state, df, info, **extra):
     state["df"] = df
-    add_step(state, info["step"], info["params"])
-    return ok(**df_info(df, message=info["summary"], **extra))
+    add_step(state, info["step"], info["params"], summary=info["summary"])
+    return ok(**df_info(
+        df,
+        message=info["summary"],
+        history_step=info["step"],
+        **extra,
+    ))
 
 
 def _numeric_text(state, p):
@@ -110,6 +197,49 @@ def _types(state, _p):
     _before_split(state)
     df, info = cl.optimize_types(state["df"], target=state["target"])
     return _save(state, df, info, details=info["details"])
+
+@bp.get("/column-types")
+@require_data
+def column_types():
+    state = get_state()
+    df = state["df"]
+
+    columns = [
+        {"name": str(column), "dtype": str(dtype), "allowed": cl.allowed_conversions(df[column])}
+        for column, dtype in df.dtypes.items()
+        if column != state["target"]
+    ]
+
+    return ok(columns=columns, locked=state["X_train"] is not None)
+
+
+def _convert_selected_types(state, p):
+    _before_split(state)
+
+    choices = p.get("types")
+    if not isinstance(choices, dict) or not choices:
+        raise ValueError("Choisissez au moins une colonne et son nouveau type.")
+
+    # Les noms reçus en JSON sont du texte, même pour un en-tête numérique.
+    columns_by_name = {str(column): column for column in state["df"].columns}
+    types = {}
+
+    for name, kind in choices.items():
+        if name not in columns_by_name:
+            raise ValueError(f"Colonne introuvable : {name}")
+
+        column = columns_by_name[name]
+        if column == state["target"]:
+            raise ValueError("La colonne cible est protégée.")
+        if not isinstance(kind, str):
+            raise ValueError(f"Type invalide pour la colonne « {name} ».")
+        if kind not in cl.allowed_conversions(state["df"][column]):
+            raise ValueError(f"« {name} » ne peut pas être converti en {kind} d'après ses valeurs.")
+
+        types[column] = kind
+
+    df, info = cl.convert_types(state["df"], types)
+    return _save(state, df, info)
 
 
 def _analyze(state, p):
@@ -183,13 +313,13 @@ def _split(state, p):
         stratify=bool(p.get("stratify", True)),
     )
     state.update(X_train=X_train, X_test=X_test, y_train=y_train, y_test=y_test,
-                 models={}, results={}, transformers={})
+                 models={}, results={}, transformers={}, eval_details={}, cv={}, k_curve=None, tuning={})
     state["history"] = [h for h in state["history"] if h.get("step") != "split" and not h.get("apply")]
-    add_step(state, "split", p)
     n_train, n_test = len(X_train), len(X_test)
     message = f"{n_train} lignes pour le train, {n_test} pour le test"
     if no_target:
         message += f" ({no_target} ligne(s) sans cible écartée(s))"
+    add_step(state, "split", p, summary=message)
     return ok(**df_info(state["df"], n_train=n_train, n_test=n_test, message=message,
                         post=_post_info(state)))
 
@@ -197,77 +327,131 @@ def _split(state, p):
 # ---------------------------------------------------------------------------
 # Après la coupe : fit sur le train, appliqué au train et au test (transform.py)
 # ---------------------------------------------------------------------------
+def _numeric(X):
+    return list(X.select_dtypes(include="number").columns)
+
+
+def _categorical(X):
+    numeric = set(_numeric(X))
+    return [c for c in X.columns
+            if c not in numeric and not pd.api.types.is_bool_dtype(X[c])]
+
+
 def _post_info(state):
     """Colonnes du train telles qu'elles sont maintenant (après encodage, etc.)."""
     X_train, X_test = state["X_train"], state["X_test"]
     encoded = set(state["transformers"].get("encoded", []))
     miss_tr, miss_te = X_train.isna().sum(), X_test.isna().sum()
     return {
-        "numeric": [c for c in tr.numeric_features(X_train) if c not in encoded],
-        "categorical": tr.categorical_features(X_train),
+        "numeric": [c for c in _numeric(X_train) if c not in encoded],
+        "categorical": _categorical(X_train),
         "missing_train": int(miss_tr.sum()), "missing_test": int(miss_te.sum()),
         "missing_columns": [c for c in X_train.columns if miss_tr[c] or miss_te[c]],
     }
 
-
-def _transform(state, fn, *args, after=None, **kwargs):
-    if state["X_train"] is None:
-        raise ValueError("Coupez d'abord le jeu en train et test (étape 5).")
-    X_train, X_test, y_train, info = fn(state["X_train"], state["X_test"], state["y_train"],
-                                        *args, **kwargs)
-    state.update(X_train=X_train, X_test=X_test, y_train=y_train, models={}, results={})
-    add_step(state, info["step"], info["params"], apply=info["apply"], fitted=info["fitted"])
-    if after:
-        after(info)
-    return ok(**df_info(state["df"], message=info["summary"], n_train=len(X_train),
-                        n_test=len(X_test), post=_post_info(state)))
+def _count_changed(before, after):
+    """Cellules numériques modifiées entre deux versions (mêmes lignes, mêmes colonnes)."""
+    rows = before.index.intersection(after.index)
+    cols = [c for c in before.columns if c in after.columns
+            and pd.api.types.is_numeric_dtype(before[c]) and pd.api.types.is_numeric_dtype(after[c])]
+    if not len(rows) or not cols:
+        return 0
+    b, a = before.loc[rows, cols].astype(float), after.loc[rows, cols].astype(float)
+    return int(((b - a).abs() > 1e-12).sum().sum())
 
 
-def _missing(state, p):
-    return _transform(state, tr.impute_missing,
-                      numeric_strategy=p.get("numeric_strategy", "median"),
-                      categorical_strategy=p.get("categorical_strategy", "mode"))
+def _step_summary(base, steps, name):
+    """Ce qu'a changé l'étape `name` : on compare les données juste avant et juste après elle."""
+    order = list(tr.TRANSFORMS)
+    before_steps = {k: v for k, v in steps.items() if order.index(k) < order.index(name)}
+    (b_tr, b_te, _, _), _ = tr.prepare(base, before_steps)
+    (a_tr, a_te, _, _), _ = tr.prepare(base, {**before_steps, name: steps[name]})
+    p = steps[name]
+    dropped = len(b_tr) - len(a_tr)
+    if name == "missing":
+        n_tr = int(b_tr.isna().sum().sum() - a_tr.isna().sum().sum())
+        n_te = int(b_te.isna().sum().sum() - a_te.isna().sum().sum())
+        if dropped:
+            return f"{dropped} ligne(s) du train supprimée(s), {n_te} valeur(s) du test complétée(s)"
+        return f"{n_tr} valeur(s) complétée(s) dans le train, {n_te} dans le test"
+    if name == "outliers":
+        if p.get("method") == "none":
+            return "Outliers conservés"
+        n_te = _count_changed(b_te, a_te)
+        if dropped:
+            return (f"{dropped} ligne(s) du train supprimée(s) ({dropped / len(b_tr) * 100:.1f} %), "
+                    f"{n_te} valeur(s) du test ramenée(s) aux bornes")
+        return f"{_count_changed(b_tr, a_tr)} valeur(s) du train et {n_te} du test ramenée(s) aux bornes"
+    if name == "encoding":
+        created = [c for c in a_tr.columns if c not in b_tr.columns]
+        labels = [c for c, m in (p.get("encodings") or {}).items() if m == "label"]
+        parts = []
+        if created:
+            parts.append(f"One-Hot : {len(created)} colonne(s) créée(s)")
+        if labels:
+            parts.append(f"Label : {len(labels)} attribut(s) numéroté(s)")
+        return " ; ".join(parts) or "Aucun attribut encodé"
+    if name == "normalization":
+        cols = [c for c in b_tr.columns if c in a_tr.columns and _count_changed(b_tr[[c]], a_tr[[c]])]
+        method = "Min-Max" if p.get("method") == "minmax" else "Z-score"
+        return f"{method} sur {len(cols)} attribut(s), appris sur le train"
+    return "Étape appliquée"
 
 
-def _outliers(state, p):
-    return _transform(state, tr.treat_outliers, method=p.get("method", "clip"),
-                      factor=float(p.get("factor", tr.DEFAULT_IQR_FACTOR)),
-                      columns=p.get("columns") or None,
-                      max_drop_percent=float(p.get("max_drop_percent", tr.DEFAULT_MAX_DROP_PERCENT)))
+def _transform(state, name, params):
+    base = tr.original_split(state)
+    steps = tr.recipe(state)
+    steps[name] = params
 
+    # Repartir du split initial permet de changer une option après un premier clic.
+    (train, test, y_train, y_test), fitted = tr.prepare(base, steps)
 
-def _encoding(state, p):
-    encodings = {c: m for c, m in (p.get("encodings") or {}).items() if c != state["target"]}
-    remember = (lambda info: state["transformers"].setdefault("encoded", [])
-                .extend(info["fitted"]["created"]))
-    return _transform(state, tr.encode, encodings, after=remember)
+    # Colonnes issues de l'encodage : exclues de la liste « numériques » de l'interface.
+    rules = steps.get("encoding", {}).get("encodings", {})
+    created = [c for c in train.columns if c not in base[0].columns]
+    labels = [c for c, m in rules.items() if m == "label" and c in train.columns]
 
+    summaries = {e["step"]: e.get("summary") for e in state["history"] if e["step"] in tr.TRANSFORMS}
+    summaries[name] = _step_summary(base, steps, name)
+    history = [e for e in state["history"] if e["step"] not in tr.TRANSFORMS]
 
-def _normalization(state, p):
-    return _transform(state, tr.normalize, method=p.get("method", "zscore"),
-                      exclude=state["transformers"].get("encoded", []))
+    state.update(X_train=train, X_test=test, y_train=y_train, y_test=y_test,
+                 models={}, results={}, transformers={"encoded": created + labels},
+                 history=history, eval_details={}, cv={}, k_curve=None, tuning={})
+
+    for step_name, apply in fitted.items():
+        add_step(state, step_name, steps[step_name],
+                 apply=tr.for_prediction(step_name, apply), fitted=apply,
+                 summary=summaries.get(step_name))
+
+    return ok(**df_info(
+        state["df"], n_train=len(train), n_test=len(test), models_invalidated=True,
+        message=f"{summaries[name]}. Train : {len(train)} lignes, test : {len(test)} lignes.",
+        post=_post_info(state),
+    ))
 
 
 def _reset(state, _p):
     df = state["df_raw"].copy()
     target = state["target"] if state["target"] in df.columns else None
     state.update(df=df, target=target, history=[], transformers={}, X_train=None, X_test=None,
-                 y_train=None, y_test=None, models={}, results={})
+                 y_train=None, y_test=None, models={}, results={}, eval_details={}, cv={}, k_curve=None, tuning={})
     return ok(**df_info(df, message="Dataset réinitialisé"))
 
 
 STEPS = {
     "numeric_text": _numeric_text,
     "types": _types,
+    "convert_types": _convert_selected_types,
     "analyze": _analyze,
     "drop_attributes": _drop_attributes,
     "duplicates": _duplicates,
     "standardize": _standardize,
     "split": _split,
-    "missing": _missing,
-    "outliers": _outliers,
-    "encoding": _encoding,
-    "normalization": _normalization,
+    "missing": lambda state, p: _transform(state, "missing", p),
+    "outliers": lambda state, p: _transform(state, "outliers", p),
+    "encoding": lambda state, p: _transform(state, "encoding", p),
+    "normalization": lambda state, p: _transform(state, "normalization", p),
     "reset": _reset,
 }
 
@@ -308,8 +492,12 @@ def _log(state, steps):
 def _apply(state, df_new, steps):
     """Enregistre le nouveau df et renvoie la réponse standard."""
     steps = steps if isinstance(steps, list) else [steps]
+    stack = _undo_stack(state) if steps else None
+    before = _snapshot(state) if steps else None
     state["df"] = df_new
     _log(state, steps)
+    if steps:
+        _remember_step(stack, state, before)
     return jsonify(ok=True,
                    steps=steps,
                    shape=ex.get_shape(df_new),
@@ -410,4 +598,5 @@ def cleaning_reset():
     if state["df_raw"] is None:
         raise ApiError("Dataset d'origine introuvable : réimportez le fichier.")
     state["history"].clear()
+    state.pop("preprocessing_undo", None)
     return _apply(state, state["df_raw"].copy(), [])

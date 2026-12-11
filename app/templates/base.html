@@ -4,6 +4,21 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{% block title %}Data Mining{% endblock %}</title>
+    <script>
+      // Recharger la page (F5) repart de zéro : on oublie le dataset, les étapes, les
+      // modèles et la conversation, puis on revient à Importer. Changer d'onglet garde
+      // tout ; le choix Démo / Réel est gardé lui aussi.
+      (function () {
+        var nav = performance.getEntriesByType && performance.getEntriesByType('navigation')[0];
+        if (!nav || nav.type !== 'reload') return;
+        ['dm-ui-state', 'dm-mock-server', 'dm-mock-undo', 'dm-mock-steps', 'ai-assistant-conversation']
+          .forEach(function (k) { try { sessionStorage.removeItem(k); } catch (e) {} });
+        document.documentElement.style.visibility = 'hidden';
+        fetch('{{ url_for("import_data.reset") }}', { method: 'POST' })
+          .catch(function () {})
+          .then(function () { location.replace('{{ url_for("import_data.index") }}'); });
+      })();
+    </script>
     <link
       rel="stylesheet"
       href="{{ url_for('static', filename='css/style.css') }}"
