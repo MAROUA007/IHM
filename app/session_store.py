@@ -58,3 +58,15 @@ def reset_state():
 
 def has_data():
     return get_state()["df"] is not None
+
+
+def current_df(state=None):
+    """Données affichées : après la séparation, train + test tels que prétraités."""
+    state = state or get_state()
+    if state.get("X_train") is None:
+        return state["df"]
+    import pandas as pd
+    target = state["target"]
+    parts = [x.assign(**{target: y.values}) for x, y in
+             ((state["X_train"], state["y_train"]), (state["X_test"], state["y_test"]))]
+    return pd.concat(parts, ignore_index=True)

@@ -2,7 +2,7 @@ from flask import Blueprint, jsonify, render_template, request
 
 from app.core import exploration
 from app.core import exploration as ex
-from app.session_store import get_state, has_data
+from app.session_store import current_df, get_state, has_data
 from app.utils import df_info, error, ok, require_data
 
 bp = Blueprint("visualisation", __name__, url_prefix="/visualisation")
@@ -17,7 +17,7 @@ def index():
 @bp.route("/overview")
 @require_data
 def overview():
-    df = get_state()["df"]
+    df = current_df()
     return ok(**df_info(df), **exploration.overview(df))
 
 
@@ -27,7 +27,7 @@ def distribution():
     """Histogramme (numérique) ou effectifs (catégoriel), tracés par Chart.js."""
     try:
         bins = request.args.get("bins", type=int)
-        return ok(**exploration.distribution(get_state()["df"], request.args.get("column"), bins))
+        return ok(**exploration.distribution(current_df(), request.args.get("column"), bins))
     except ValueError as e:
         return error(str(e))
 
@@ -36,7 +36,7 @@ def distribution():
 @require_data
 def box():
     try:
-        return ok(**exploration.box_data(get_state()["df"], request.args.get("column")))
+        return ok(**exploration.box_data(current_df(), request.args.get("column")))
     except ValueError as e:
         return error(str(e))
 
@@ -45,7 +45,7 @@ def box():
 @require_data
 def correlation():
     try:
-        return ok(**exploration.correlation(get_state()["df"], request.args.get("method", "pearson")))
+        return ok(**exploration.correlation(current_df(), request.args.get("method", "pearson")))
     except ValueError as e:
         return error(str(e))
 
@@ -65,7 +65,7 @@ class ApiError(ValueError):
 # Helpers
 # ---------------------------------------------------------------------------
 def _df():
-    df = get_state()["df"]
+    df = current_df()
     if df is None:
         raise ApiError("Aucun dataset chargé. Importez un fichier d'abord.")
     return df

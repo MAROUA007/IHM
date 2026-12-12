@@ -1,4 +1,6 @@
 let lastCorr = null;
+// Colonnes affichées : celles du jeu courant (après la séparation, train + test prétraités).
+const viz = { columns: state.columns, numeric: state.numeric, categorical: state.categorical };
 
 $$('.subtab').forEach((b) => b.addEventListener('click', () => {
   $$('.subtab').forEach((x) => x.classList.toggle('active', x === b));
@@ -27,11 +29,11 @@ const num = (v) => (typeof v === 'number' ? v.toLocaleString('fr-FR', { maximumF
 
 function distColumns() {
   const kind = $('#dist-kind').value;
-  return kind === 'numeric' ? state.numeric : kind === 'categorical' ? state.categorical : state.columns;
+  return kind === 'numeric' ? viz.numeric : kind === 'categorical' ? viz.categorical : viz.columns;
 }
 function syncDistControls() {
   fillSelect($('#dist-col'), distColumns());
-  $('#dist-bins-field').hidden = !state.numeric.includes($('#dist-col').value);
+  $('#dist-bins-field').hidden = !viz.numeric.includes($('#dist-col').value);
 }
 $('#dist-kind').addEventListener('change', syncDistControls);
 $('#dist-col').addEventListener('change', syncDistControls);
@@ -39,7 +41,7 @@ $('#dist-col').addEventListener('change', syncDistControls);
 $('#btn-dist').addEventListener('click', () => run(async () => {
   const c = $('#dist-col').value;
   if (!c) throw new Error('Aucun attribut de ce type dans le jeu.');
-  const d = await API.distribution(c, state.numeric.includes(c) ? $('#dist-bins').value : '');
+  const d = await API.distribution(c, viz.numeric.includes(c) ? $('#dist-bins').value : '');
   const numeric = d.kind === 'numeric';
   const labels = numeric ? d.counts.map((_, i) => `${num(d.edges[i])} – ${num(d.edges[i + 1])}`) : d.labels;
   drawChart('dist-chart', {
@@ -93,7 +95,7 @@ function updateBoxCount() {
 }
 function renderBoxPicker() {
   const before = new Set(boxChecked());
-  const cols = state.numeric.filter((c) => c !== state.target);
+  const cols = viz.numeric.filter((c) => c !== state.target);
   const keep = cols.filter((c) => before.has(c));
   const checked = new Set(keep.length ? keep : cols.slice(0, 1));
   $('#box-cols').innerHTML = cols.map((c) => `<label class="pick"><input type="checkbox" value="${esc(c)}"${checked.has(c) ? ' checked' : ''}><span>${esc(c)}</span></label>`).join('')
@@ -146,4 +148,8 @@ PAGE.refresh = () => {
   syncDistControls();
   renderBoxPicker();
 };
-PAGE.onOverview = renderVizTables;
+PAGE.onOverview = (o) => {
+  Object.assign(viz, { columns: o.columns, numeric: o.numeric_columns, categorical: o.categorical_columns });
+  PAGE.refresh();
+  renderVizTables(o);
+};
