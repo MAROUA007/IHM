@@ -10,7 +10,6 @@ from time import perf_counter
 
 import numpy as np
 from sklearn.model_selection import StratifiedKFold, cross_val_score
-from sklearn.naive_bayes import GaussianNB
 
 from app.core.models import c45, cart, knn, mlp
 
@@ -31,7 +30,6 @@ def _knn_grid(n_train):
 
 GRIDS = {
     "knn": _knn_grid,
-    "nb": lambda n: _grid(variant=["gaussian"], smoothing=[1e-12, 1e-9, 1e-6, 1e-4, 1e-2, 0.05, 0.1, 0.2, 0.5, 1.0]),
     "c45": lambda n: _grid(max_depth=[None, 2, 3, 4, 5, 6, 8, 10], min_samples_split=[2, 10, 30],
                            min_gain_ratio=[0.0, 0.001, 0.005, 0.01], pruning=[False]),
     "cart": lambda n: _grid(criterion=["gini", "entropy"], max_depth=[None, 2, 3, 4, 5, 6, 8, 10],
@@ -43,7 +41,6 @@ GRIDS = {
 
 BUILDERS = {
     "knn": knn.build,
-    "nb": lambda p: GaussianNB(var_smoothing=float(p["smoothing"])),
     "c45": lambda p: c45.build(p),
     "cart": cart.build,
     "mlp": mlp.build,
@@ -51,7 +48,6 @@ BUILDERS = {
 
 GRID_LABELS = {
     "knn": "k impair de 1 à 61, vote égal ou pondéré, distance euclidienne ou Manhattan",
-    "nb": "variante gaussienne, lissage de 1e-12 à 1",
     "c45": "profondeur (sans limite, 2 à 10), échantillons min. pour diviser, gain minimal ; sans élagage",
     "cart": "critère Gini ou entropie, profondeur (sans limite, 2 à 10), échantillons min. par feuille",
     "mlp": "couches cachées (16, 32 ou 64-32 neurones), activation ReLU ou tanh, régularisation L2 de 0,0001 à 10, arrêt anticipé",

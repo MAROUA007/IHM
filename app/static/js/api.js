@@ -595,15 +595,14 @@ const MockServer = (() => {
       if (!split) throw new Error("Effectuez d'abord la séparation train / test.");
       const best = {
         knn: { k: 15, weights: 'uniform', metric: 'euclidean' },
-        nb: { variant: 'gaussian', smoothing: 0.1 },
         c45: { max_depth: 5, min_samples_split: 30, min_gain_ratio: 0.005, pruning: false },
         cart: { criterion: 'gini', max_depth: 4, min_samples_split: 2, min_samples_leaf: 10 },
         mlp: { hidden_layers: '32', activation: 'relu', alpha: 0.01, solver: 'adam', learning_rate: 0.01, max_iter: 300, early_stopping: true },
       }[b.model];
-      const base = { knn: 0.80, nb: 0.74, c45: 0.90, cart: 0.93, mlp: 0.91 }[b.model];
+      const base = { knn: 0.80, c45: 0.90, cart: 0.93, mlp: 0.91 }[b.model];
       const top = Array.from({ length: 5 }, (_, i) => ({ params: best, mean: round(base - i * 0.006, 4), std: round(0.01 + rand() * 0.02, 4) }));
       return { model: b.model, best_params: best, best_score: top[0].mean, best_std: top[0].std, top,
-               n_combinations: { knn: 124, nb: 10, c45: 96, cart: 64, mlp: 36 }[b.model], folds: 5,
+               n_combinations: { knn: 124, c45: 96, cart: 64, mlp: 36 }[b.model], folds: 5,
                grid: 'grille de démonstration', seconds: 0.1 };
     },
 

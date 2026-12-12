@@ -42,14 +42,9 @@
         <label>Variante
           <select id="nb-type"><option value="gaussian">gaussienne</option><option value="categorical">catégorielle</option></select>
         </label>
-        <label>Lissage <input type="number" id="nb-smoothing" value="1e-9" step="any"></label>
       </div>
       <button class="btn primary" data-train="nb">Entraîner Naïve Bayes</button>
       <div class="model-result" id="res-nb"></div>
-      <div class="tune-box">
-        <button class="btn" data-tune="nb">Trouver les meilleurs paramètres</button>
-        <div class="tune-result" id="tune-nb"></div>
-      </div>
     </article>
 
     <article class="card model">

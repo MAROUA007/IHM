@@ -3,7 +3,7 @@ const num = (id) => +$(id).value;
 function collectParams(model) {
   switch (model) {
     case 'knn':  return { k: num('#knn-k'), metric: $('#knn-metric').value, weights: $('#knn-weights').value };
-    case 'nb':   return { variant: $('#nb-type').value, smoothing: num('#nb-smoothing') };
+    case 'nb':   return { variant: $('#nb-type').value };
     case 'c45':  return { max_depth: num('#c45-depth') || null, min_samples_split: num('#c45-min-split'),
                           min_gain_ratio: num('#c45-min-gain'), pruning: $('#c45-prune').checked };
     case 'cart': return { criterion: $('#cart-criterion').value, max_depth: num('#cart-depth') || null,
@@ -75,17 +75,13 @@ $('#btn-kcurve').addEventListener('click', () => run(async () => {
   $('#btn-use-k').onclick = () => { $('#knn-k').value = r.best_k; toast(`k réglé sur ${r.best_k}.`); };
 }));
 
-$('#nb-type').addEventListener('change', (e) => {
-  $('#nb-smoothing').value = e.target.value === 'categorical' ? 1 : 1e-9;
-});
-
 PAGE.init = () => {
   Object.keys(state.trained).forEach(renderModelResult);
   Object.entries(state.tuned || {}).forEach(([m, r]) => renderTuning(m, r));
 };
 
 const PARAM_LABELS = {
-  k: 'k', weights: 'vote', metric: 'distance', smoothing: 'lissage', max_depth: 'profondeur max',
+  k: 'k', weights: 'vote', metric: 'distance', max_depth: 'profondeur max',
   min_samples_split: 'min. pour diviser', min_gain_ratio: 'gain min.', min_samples_leaf: 'min. par feuille',
   criterion: 'critère', hidden_layers: 'couches cachées', activation: 'activation', alpha: 'régularisation L2',
 };
@@ -100,7 +96,7 @@ function describeParams(p) {
 function applyParams(model, p) {
   const set = (id, v) => { if ($(id) && v !== undefined) $(id).value = v; };
   if (model === 'knn') { set('#knn-k', p.k); set('#knn-weights', p.weights); set('#knn-metric', p.metric); }
-  if (model === 'nb') { set('#nb-type', p.variant); set('#nb-smoothing', p.smoothing); }
+  if (model === 'nb') set('#nb-type', p.variant);
   if (model === 'c45') {
     set('#c45-depth', p.max_depth ?? 0); set('#c45-min-split', p.min_samples_split);
     set('#c45-min-gain', p.min_gain_ratio); $('#c45-prune').checked = !!p.pruning;
